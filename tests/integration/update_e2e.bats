@@ -1,7 +1,8 @@
 #!/usr/bin/env bats
 # End-to-end tests for the self-update pipeline against a local fake HTTP
-# server. Updates install a fresh executable, migrate required top-level
-# settings, and report missing tmux directives without retaining defaults.
+# server. Updates install a fresh executable and completions. They never
+# create, modify or report on configuration: multmux has built-in defaults,
+# so there is nothing to migrate.
 
 setup() {
     load '../helpers/common'
@@ -53,27 +54,46 @@ teardown() {
     [[ "${output}" == *"9.9.9"* ]]
 }
 
-@test "update: creates configuration and its parent directory when absent" {
+@test "update: does not create a configuration file when none exists" {
     rm -rf "${HOME}/.config"
 
     run "${MM_INSTALLED}" update
 
     [ "${status}" -eq 0 ]
-    [ -f "${HOME}/.config/multmux.conf" ]
+    [ ! -e "${HOME}/.config/multmux.conf" ]
 }
 
-@test "update: preserves custom configuration content" {
-    mm_install_default_config
-    echo "# my own custom marker line" >> "${HOME}/.config/multmux.conf"
+@test "update: leaves the user configuration byte-for-byte unchanged" {
+    printf 'MAIN_PANE_WIDTH="50%%"\n# my own custom marker line\n' >"${HOME}/.config/multmux.conf"
+    local before
+    before="$(cat "${HOME}/.config/multmux.conf")"
 
     run "${MM_INSTALLED}" update
 
     [ "${status}" -eq 0 ]
-    grep -q "my own custom marker line" "${HOME}/.config/multmux.conf"
+    [ "$(cat "${HOME}/.config/multmux.conf")" = "${before}" ]
+}
+
+@test "update: never touches a sparse user file or the system file (regression)" {
+    # A sparse user file used to be filled with shipped defaults, silently
+    # overriding values inherited from the system file.
+    mm_write_system_config $'INNER_SESSIONS=4\nOVERFLOW_PANES=5'
+    printf 'MAIN_PANE_WIDTH="50%%"\n' >"${HOME}/.config/multmux.conf"
+    local sys_before user_before
+    sys_before="$(cat "${MULTMUX_SYSTEM_CONF}")"
+    user_before="$(cat "${HOME}/.config/multmux.conf")"
+
+    run "${MM_INSTALLED}" update
+
+    [ "${status}" -eq 0 ]
+    [ "$(cat "${MULTMUX_SYSTEM_CONF}")" = "${sys_before}" ]
+    [ "$(cat "${HOME}/.config/multmux.conf")" = "${user_before}" ]
+    [[ "${output}" != *"Added settings"* ]]
+    [[ "${output}" != *"is missing lines"* ]]
 }
 
 @test "update: dies clearly when neither curl nor wget is available" {
-    mm_install_default_config
+    mm_install_user_config
     mm_hermetic_path_without curl wget
     ! command -v curl &>/dev/null
     ! command -v wget &>/dev/null
@@ -82,7 +102,7 @@ teardown() {
 }
 
 @test "update: fails when the repo server is unreachable (real network failure mode)" {
-    mm_install_default_config
+    mm_install_user_config
     mm_stop_fake_repo_server
     export MULTMUX_REPO_URL="http://127.0.0.1:1"
     run "${MM_INSTALLED}" update
@@ -90,8 +110,8 @@ teardown() {
 }
 
 @test "update: download failure leaves the current executable and config unchanged" {
-    mm_install_default_config
-    sed -i.bak '/^OVERFLOW_PANES=/d' "${HOME}/.config/multmux.conf"
+    local before
+    before="$(cat "${HOME}/.config/multmux.conf")"
     mm_fake_repo_set_version "9.9.9"
     rm "${MM_FAKE_REPO_DIR}/completions/multmux.zsh"
 
@@ -100,47 +120,30 @@ teardown() {
     [ "${status}" -ne 0 ]
     run "${MM_INSTALLED}" --version
     [[ "${output}" != *"9.9.9"* ]]
-    ! grep -q '^OVERFLOW_PANES=' "${HOME}/.config/multmux.conf"
+    [ "$(cat "${HOME}/.config/multmux.conf")" = "${before}" ]
 }
 
-@test "update: migrates missing required settings and reports tmux drift" {
-    mm_install_default_config
-    sed -i.bak '/^OVERFLOW_PANES=/d' "${HOME}/.config/multmux.conf"
-    mm_fake_repo_add_inner_conf_line "set -g some-brand-new-real-option 1"
-
+@test "update: does not download or leave behind a defaults file" {
     run "${MM_INSTALLED}" update
-
     [ "${status}" -eq 0 ]
-    grep -q '^OVERFLOW_PANES=' "${HOME}/.config/multmux.conf"
-    [[ "${output}" == *"Added settings from the current defaults"* ]]
-    [[ "${output}" == *"INNER_CONF is missing"* ]]
-    [[ "${output}" == *"some-brand-new-real-option"* ]]
     [ ! -e "${HOME}/.local/bin/defaults" ]
 }
 
-@test "update: evaluates configuration before identifying missing settings" {
-    mm_install_default_config
-    sed -i.bak '/^OVERFLOW_PANES=/d' "${HOME}/.config/multmux.conf"
-    cat >>"${HOME}/.config/multmux.conf" <<'EOF'
-if false; then
-OVERFLOW_PANES=3
-fi
-EOF
+@test "update: refuses to run from a copy that install.sh does not manage" {
+    # e.g. a distro package under /usr/bin: updating it from GitHub would
+    # leave a second, diverging copy in ~/.local/bin.
+    local elsewhere="${BATS_TEST_TMPDIR}/usr-bin"
+    mkdir -p "${elsewhere}"
+    cp "${MULTMUX_SCRIPT}" "${elsewhere}/multmux"
+    mm_fake_repo_set_version "9.9.9"
+    rm -f "${HOME}/.local/bin/multmux"
 
-    run "${MM_INSTALLED}" update
+    run "${elsewhere}/multmux" update
 
-    [ "${status}" -eq 0 ]
-    [ "$(grep -c '^OVERFLOW_PANES=' "${HOME}/.config/multmux.conf")" -eq 2 ]
+    [ "${status}" -ne 0 ]
+    [[ "${output}" == *"package manager"* ]]
+    [ ! -e "${HOME}/.local/bin/multmux" ]
 }
-
-@test "update: end-to-end drift check reports nothing for a comment-only difference (regression)" {
-    mm_install_default_config
-    sed -i.bak 's/hook below/hook/' "${HOME}/.config/multmux.conf"
-    run "${MM_INSTALLED}" update
-    [ "${status}" -eq 0 ]
-    [[ "${output}" != *"is missing lines"* ]]
-}
-
 
 @test "update: installs bash completion into the standard bash-completion v2 path" {
     run "${MM_INSTALLED}" update

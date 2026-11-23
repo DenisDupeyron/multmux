@@ -73,20 +73,40 @@ multmux help                  # Show help
 
 ## Configuration
 
+multmux works with no configuration at all: every setting has a built-in default. Configuration files only hold your overrides, and multmux never writes to them. A [commented template](defaults/multmux.conf) lists every setting with its default value.
+
 Configuration is read from up to two files, in this order:
 
-1. `/etc/multmux.conf` (system-wide)
+1. `/etc/multmux.conf` (system-wide, e.g. shipped by a distro package)
 2. `~/.config/multmux.conf` (per-user)
 
-Each file that exists is sourced, and later files override earlier ones **per variable**, so your user file only needs the settings you want to change. Either file works on its own; `multmux` only fails if neither exists (or a required setting is missing from both).
+Each file that exists is sourced over the built-in defaults, and later files override earlier ones **per variable**, so a file only needs the settings you want to change. If sourcing a file fails, or the resulting settings fail validation (for example `INNER_SESSIONS=0`), `multmux` reports an error.
 
-The installer copies a [default version](defaults/multmux.conf) to `~/.config/multmux.conf` on first install, so existing installs behave exactly as before. Distro packages may instead ship `/etc/multmux.conf` and leave the user file out. The installer and `multmux update` never touch the system file (its upkeep belongs to the package), and `multmux uninstall --config` only removes the user file.
+New releases can add settings without any action from you: unset settings follow the built-in default. Uncommenting a setting in your own file pins it, so a later change to the default won't reach you.
 
-`BASE_CONF`, `OUTER_CONF` and `INNER_CONF` hold multi-line `tmux` configuration but are plain variables like any other: overriding one in your user file **replaces** the system value entirely, it does not append. Copy the whole block from the system file if you only want to tweak a line.
+### tmux configuration
+
+multmux runs two tmux servers and gives each its own configuration, so your own `tmux.conf` is never read for multmux's sessions:
+
+```
+outer server = BASE_CONF + BASE_CONF_EXTRA + OUTER_CONF + OUTER_CONF_EXTRA
+inner server = BASE_CONF + BASE_CONF_EXTRA + INNER_CONF + INNER_CONF_EXTRA
+```
+
+To change or add a few tmux settings, assign the `*_EXTRA` variables. They are appended after the built-in configuration, and tmux lets the later setting win, so you keep receiving improvements to everything else:
+
+```bash
+BASE_CONF_EXTRA='set -g history-limit 50000
+set -g mouse off'
+```
+
+`BASE_CONF`, `OUTER_CONF` and `INNER_CONF` hold the built-in tmux configuration (see `set_default_config` in the `multmux` script). Assigning one **replaces** it entirely, which is available if you want full control, but you then stop receiving changes to that block.
 
 It's a sourced bash file to avoid having to create a parser, which makes the code a lot simpler and more maintainable.
 
-All variables are explained in details in the file itself. 
+### Installing and updating
+
+`install.sh` and `multmux update` are for installs that aren't managed by a package manager: they install into `~/.local/bin` and never touch your configuration. A package-managed `multmux` (for example under `/usr/bin`) is updated by your package manager, and `multmux update` tells you so instead of installing a second copy.
 
 ## Session naming
 

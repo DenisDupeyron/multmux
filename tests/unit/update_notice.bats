@@ -53,10 +53,8 @@ setup() {
     [ "${AUTO_UPDATE_CHECK_INTERVAL_DAYS}" = "7" ]
 }
 
-@test "read_update_settings: reads real values from an installed config" {
-    mm_install_default_config
-    sed -i.bak 's/^AUTO_UPDATE=.*/AUTO_UPDATE=false/' "${CONF_FILE}"
-    sed -i.bak 's/^AUTO_UPDATE_CHECK_INTERVAL_DAYS=.*/AUTO_UPDATE_CHECK_INTERVAL_DAYS=1/' "${CONF_FILE}"
+@test "read_update_settings: reads real values from the user config" {
+    printf 'AUTO_UPDATE=false\nAUTO_UPDATE_CHECK_INTERVAL_DAYS=1\n' >"${CONF_FILE}"
     read_update_settings
     [ "${AUTO_UPDATE}" = "false" ]
     [ "${AUTO_UPDATE_CHECK_INTERVAL_DAYS}" = "1" ]
@@ -111,4 +109,34 @@ setup() {
     rm -f "${CONF_FILE}"
     run read_update_settings
     [ "${status}" -eq 0 ]
+}
+
+# --- self-managed vs package-managed installs ---
+
+@test "is_self_managed_install: true for the copy install.sh manages" {
+    mkdir -p "${INSTALL_DIR}"
+    cp "${MULTMUX_SCRIPT}" "${INSTALL_DIR}/multmux"
+    SELF_PATH="$(realpath "${INSTALL_DIR}/multmux")"
+    is_self_managed_install
+}
+
+@test "is_self_managed_install: false for a copy outside ~/.local/bin (package, checkout)" {
+    SELF_PATH="/usr/bin/multmux"
+    ! is_self_managed_install
+}
+
+@test "perform_update: refuses on a package-managed install and points at the package manager" {
+    SELF_PATH="/usr/bin/multmux"
+    run perform_update
+    [ "${status}" -ne 0 ]
+    [[ "${output}" == *"package manager"* ]]
+}
+
+@test "show_update_notice_if_cached: tells a package-managed install not to run 'multmux update'" {
+    SELF_PATH="/usr/bin/multmux"
+    echo "9.9.9" > "${CACHE_DIR}/latest_version"
+    run show_update_notice_if_cached
+    [[ "${output}" == *"9.9.9"* ]]
+    [[ "${output}" != *"Run 'multmux update'"* ]]
+    [[ "${output}" == *"tool that installed it"* ]]
 }

@@ -41,15 +41,18 @@ exercised:
   symlinked and nonexistent directories, the lowest-available-suffix
   collision rule (including reusing a freed gap), and a session renaming
   itself to its own name never counting as a collision.
-- **Config loading:** layered `/etc/multmux.conf` (via `MULTMUX_SYSTEM_CONF`,
-  always isolated per test) then user file: either alone, per-variable
-  override, required variables validated on the merged result, neither file
-  present, missing configuration files, required variables rejected
-  without mutation, and the `SESSION_NAME_TOTAL_MAX >= COMPONENT_MAX + 2`
-  validation boundary.
-- **Config update:** fresh configuration creation, update-time migration of
-  missing required top-level settings, tmux directive drift reporting, and no
-  persistent downloaded defaults after installation.
+- **Config loading:** every setting has a built-in default, so no file is
+  required. Layered `/etc/multmux.conf` (via `MULTMUX_SYSTEM_CONF`, always
+  isolated per test) then user file: either alone, per-variable override, a
+  sparse user file inheriting system values, the shipped template being fully
+  commented out, `BASE_CONF`/`OUTER_CONF`/`INNER_CONF` replacement versus
+  `*_EXTRA` appending (and which server each reaches), syntax errors and a
+  failing command inside a config file (the `set -e` regression), files
+  never being modified, and the `INNER_SESSIONS` and
+  `SESSION_NAME_TOTAL_MAX >= COMPONENT_MAX + 2` validation.
+- **Config and update:** `multmux update` never creates, modifies or reports on
+  configuration (user or system), downloads no defaults, and refuses to run
+  from a copy that `install.sh` does not manage (e.g. a distro package).
 - **Version/update fetching**: numeric (not lexicographic) version
   comparison, curl-then-wget fallback, both tools missing, empty/
   malformed/timed-out responses, and SIGPIPE-style failures never
@@ -75,6 +78,5 @@ exercised:
   lagging behind a rename).
 - **Self-update:** dry-run up-to-date, newer-version, and unreachable-server
   reporting without installing. The integration tests cover executable updates,
-  custom config preservation, fresh config creation, required-setting migration,
-  tmux directive drift reporting, installer download cleanup, completion paths,
-  and shell-profile activation warnings.
+  configuration being left untouched, installer download cleanup, completion
+  paths, and shell-profile activation warnings.
