@@ -56,8 +56,9 @@ exercised:
 - **Lifecycle**: idempotent `start`, refusing to start from inside a
   nested tmux session, cleaning up orphaned inner sessions from a crashed
   previous run, the `stop` confirmation prompt (accepting/declining,
-  case-insensitively), `uninstall` removing every installed file while
-  preserving or deleting the configuration as requested, and every "not
+  case-insensitively), `uninstall` removing every installed file and
+  `~/.config/multmux.conf` while keeping `~/.config/multmux.conf.d/` and
+  `/etc`, and every "not
   running yet" guard on attach/detach/add/remove/rename/status/reset-layout.
 - **add/remove/rename**: collision-suffix assignment on `add`, removing
   down to (and safely replacing) the very last session (this caught a

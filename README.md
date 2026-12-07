@@ -67,7 +67,7 @@ multmux rename <name>         # Rename the current inner session
 multmux status                # Show outer/inner running state and inner sessions
 multmux reset-layout          # Reset outer pane geometry to configured sizes
 multmux update [--dry-run]    # Update multmux to the latest version
-multmux uninstall [--config]  # Remove multmux files and optionally the configuration (asks for confirmation)
+multmux uninstall             # Remove multmux and ~/.config/multmux.conf (asks for confirmation)
 multmux help                  # Show help
 ```
 
