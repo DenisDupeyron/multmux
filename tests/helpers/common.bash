@@ -3,9 +3,9 @@
 #
 # Isolation strategy: every test gets its own throwaway $HOME (so
 # CONF_FILE=~/.config/multmux.conf and CACHE_DIR=~/.cache/multmux never
-# touch the real, live installation) and, for integration tests that need
-# real tmux, its own uniquely-named -L socket pair, so tests never collide
-# with each other or with a real running multmux.
+# touch the real installation). The fake $HOME also holds the fake /etc,
+# selected through MULTMUX_ETC_DIR. For integration tests that need real
+# tmux, each test gets its own socket pair to avoid collisions.
 
 MULTMUX_REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 MULTMUX_SCRIPT="${MULTMUX_REPO_ROOT}/multmux"
@@ -31,6 +31,7 @@ mm_set_fake_home() {
     # $HOME-derived path computed from the unresolved /var/... form.
     MM_FAKE_HOME="$(cd "${MM_FAKE_HOME}" && pwd -P)"
     export HOME="${MM_FAKE_HOME}"
+    export MULTMUX_ETC_DIR="${MM_FAKE_HOME}/etc"
     mkdir -p "${HOME}/.config" "${HOME}/.cache" "${HOME}/.local/bin"
 }
 
@@ -38,6 +39,18 @@ mm_set_fake_home() {
 # fixture to represent a prior installation.
 mm_install_default_config() {
     cp "${MULTMUX_REPO_ROOT}/defaults/multmux.conf" "${HOME}/.config/multmux.conf"
+}
+
+mm_write_system_conf() {
+    local path="${MULTMUX_ETC_DIR}/$1"
+    mkdir -p "${path%/*}"
+    printf '%s\n' "$2" > "${path}"
+}
+
+mm_write_user_conf() {
+    local path="${HOME}/.config/$1"
+    mkdir -p "${path%/*}"
+    printf '%s\n' "$2" > "${path}"
 }
 
 # Pick a unique, collision-free pair of tmux socket names for this test

@@ -41,9 +41,10 @@ exercised:
   symlinked and nonexistent directories, the lowest-available-suffix
   collision rule (including reusing a freed gap), and a session renaming
   itself to its own name never counting as a collision.
-- **Config loading:** missing configuration files, required variables rejected
-  without mutation, and the `SESSION_NAME_TOTAL_MAX >= COMPONENT_MAX + 2`
-  validation boundary.
+- **Config loading:** Tests cover discovery and precedence across the four layers,
+  drop-in ordering, and exact transfer of settings and diagnostic output. They
+  check that load failures identify the file, missing settings leave files
+  unchanged, and the session name length limit is enforced.
 - **Config update:** fresh configuration creation, update-time migration of
   missing required top-level settings, tmux directive drift reporting, and no
   persistent downloaded defaults after installation.

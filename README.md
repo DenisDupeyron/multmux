@@ -50,7 +50,7 @@ wget -qO- https://raw.githubusercontent.com/DenisDupeyron/multmux/main/install.s
 
 ### Requirements
 
-- `bash` >= 4
+- `bash` >= 4.4
 - `tmux` >= 3.2
 - `curl` or `wget`
 

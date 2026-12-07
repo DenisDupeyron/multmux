@@ -207,9 +207,8 @@ die() {
 info "Checking dependencies..."
 
 # Bash version
-bash_major="${BASH_VERSINFO[0]}"
-if [[ "${bash_major}" -lt 4 ]]; then
-    die "bash >= 4 required (found ${BASH_VERSION})."
+if ((BASH_VERSINFO[0] < 4 || (BASH_VERSINFO[0] == 4 && BASH_VERSINFO[1] < 4))); then
+    die "bash >= 4.4 required (found ${BASH_VERSION})."
 fi
 
 # tmux
