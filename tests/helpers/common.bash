@@ -166,7 +166,7 @@ mm_start() {
 
 # Start a local, throwaway HTTP file server exposing a scratch directory
 # that looks like a multmux checkout. The update tests use it to exercise the
-# installer, its temporary defaults download, and configuration migration
+# installer, its temporary defaults download, and configuration overwrite
 # without touching actual GitHub. Caller must eventually call
 # mm_stop_fake_repo_server. Sets MM_FAKE_REPO_DIR and MM_FAKE_REPO_PID.
 mm_start_fake_repo_server() {
@@ -203,18 +203,6 @@ mm_fake_repo_set_version() {
     local new_version="$1"
     sed -i.bak -E "s/^VERSION=\"[0-9]+\.[0-9]+\.[0-9]+\"/VERSION=\"${new_version}\"/" \
         "${MM_FAKE_REPO_DIR}/multmux"
-}
-
-# Append arbitrary extra tmux config text to the fake repo's INNER_CONF
-# block (used to simulate "the newer version adds a real config line",
-# for drift-check end-to-end tests). Must be called before the server is
-# read for that content (the file is served straight off disk, so this
-# just has to happen before the relevant HTTP request, not before the
-# server starts).
-mm_fake_repo_add_inner_conf_line() {
-    local extra_line="$1"
-    sed -i.bak "s/^set-window-option -g automatic-rename on\$/${extra_line}\nset-window-option -g automatic-rename on/" \
-        "${MM_FAKE_REPO_DIR}/multmux" "${MM_FAKE_REPO_DIR}/defaults/multmux.conf"
 }
 
 mm_stop_fake_repo_server() {

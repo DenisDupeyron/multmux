@@ -1,7 +1,9 @@
 #!/usr/bin/env bats
 # End-to-end tests for the self-update pipeline against a local fake HTTP
-# server. Updates install a fresh executable, migrate required top-level
-# settings, and report missing tmux directives without retaining defaults.
+# server. Updates install a fresh executable and overwrite the user defaults
+# while preserving user drop-ins and system configuration.
+
+BATS_TEST_TIMEOUT=30
 
 setup() {
     load '../helpers/common'
@@ -53,23 +55,28 @@ teardown() {
     [[ "${output}" == *"9.9.9"* ]]
 }
 
-@test "update: creates configuration and its parent directory when absent" {
-    rm -rf "${HOME}/.config"
+@test "update: creates default configuration and an empty drop-in directory in an empty HOME" {
+    mv "${MM_INSTALLED}" "${BATS_TEST_TMPDIR}/multmux"
+    export HOME="${BATS_TEST_TMPDIR}/empty-home"
+    export MULTMUX_ETC_DIR="${HOME}/etc"
+    mkdir "${HOME}"
 
-    run "${MM_INSTALLED}" update
+    run "${BATS_TEST_TMPDIR}/multmux" update
 
     [ "${status}" -eq 0 ]
-    [ -f "${HOME}/.config/multmux.conf" ]
+    cmp "${MM_FAKE_REPO_DIR}/defaults/multmux.conf" "${HOME}/.config/multmux.conf"
+    [ -d "${HOME}/.config/multmux.conf.d" ]
+    [ -z "$(ls -A "${HOME}/.config/multmux.conf.d")" ]
+    [ ! -e "${HOME}/.local/bin/defaults" ]
 }
 
-@test "update: preserves custom configuration content" {
-    mm_install_default_config
-    echo "# my own custom marker line" >> "${HOME}/.config/multmux.conf"
+@test "update: overwrites a modified multmux.conf with the served defaults" {
+    printf 'OVERFLOW_PANES=1\n' > "${HOME}/.config/multmux.conf"
 
     run "${MM_INSTALLED}" update
 
     [ "${status}" -eq 0 ]
-    grep -q "my own custom marker line" "${HOME}/.config/multmux.conf"
+    cmp "${MM_FAKE_REPO_DIR}/defaults/multmux.conf" "${HOME}/.config/multmux.conf"
 }
 
 @test "update: dies clearly when neither curl nor wget is available" {
@@ -89,58 +96,494 @@ teardown() {
     [ "${status}" -ne 0 ]
 }
 
+# Check only requests logged during this update, excluding server readiness.
+assert_update_requests() {
+    local since="$1" expected actual
+    shift
+    expected="$(printf '%s\n' "$@")"
+    actual="$(awk -F '"' -v since="${since}" '
+        NR > since && $2 ~ /^[A-Z]+ .* HTTP\/[0-9.]+$/ {
+            split($2, request, " ")
+            split($3, response, " ")
+            print request[1], request[2], response[1]
+        }
+    ' "${MM_FAKE_REPO_DIR}/server.log")"
+    if [[ "${actual}" != "${expected}" ]]; then
+        printf 'Expected update requests:\n%s\nObserved update requests:\n%s\n' "${expected}" "${actual}" >&2
+        return 1
+    fi
+}
+
+run_guarded_refusal() {
+    local destination="$1" request_offset
+    request_offset="$(wc -l < "${MM_FAKE_REPO_DIR}/server.log")"
+
+    PATH="${2:-${PATH}}" run "${MM_INSTALLED}" update
+
+    assert_update_requests "${request_offset}" 'GET /install.sh 200'
+    [ "${status}" -eq 1 ]
+    [[ "${output}" == *"${destination}"* ]]
+}
+
 @test "update: download failure leaves the current executable and config unchanged" {
-    mm_install_default_config
-    sed -i.bak '/^OVERFLOW_PANES=/d' "${HOME}/.config/multmux.conf"
+    local request_offset
+    printf 'OVERFLOW_PANES=1\n' > "${HOME}/.config/multmux.conf"
+    cp "${MM_INSTALLED}" "${BATS_TEST_TMPDIR}/prior-executable"
+    cp "${HOME}/.config/multmux.conf" "${BATS_TEST_TMPDIR}/prior-config"
     mm_fake_repo_set_version "9.9.9"
     rm "${MM_FAKE_REPO_DIR}/completions/multmux.zsh"
 
+    request_offset="$(wc -l < "${MM_FAKE_REPO_DIR}/server.log")"
+
     run "${MM_INSTALLED}" update
 
+    assert_update_requests "${request_offset}" \
+        'GET /install.sh 200' 'GET /multmux 200' 'GET /defaults/multmux.conf 200' \
+        'GET /completions/multmux.bash 200' 'GET /completions/multmux.zsh 404'
     [ "${status}" -ne 0 ]
-    run "${MM_INSTALLED}" --version
-    [[ "${output}" != *"9.9.9"* ]]
-    ! grep -q '^OVERFLOW_PANES=' "${HOME}/.config/multmux.conf"
+    cmp "${BATS_TEST_TMPDIR}/prior-executable" "${MM_INSTALLED}"
+    cmp "${BATS_TEST_TMPDIR}/prior-config" "${HOME}/.config/multmux.conf"
 }
 
-@test "update: migrates missing required settings and reports tmux drift" {
-    mm_install_default_config
-    sed -i.bak '/^OVERFLOW_PANES=/d' "${HOME}/.config/multmux.conf"
-    mm_fake_repo_add_inner_conf_line "set -g some-brand-new-real-option 1"
+@test "update: preserves an existing user drop-in byte for byte" {
+    mm_write_user_conf multmux.conf.d/10-me.conf 'OVERFLOW_PANES=1'
+    local drop_in="${HOME}/.config/multmux.conf.d/10-me.conf"
+    cp "${drop_in}" "${BATS_TEST_TMPDIR}/prior-drop-in"
+
+    printf 'OVERFLOW_PANES=1\n' > "${HOME}/.config/multmux.conf"
 
     run "${MM_INSTALLED}" update
 
     [ "${status}" -eq 0 ]
-    grep -q '^OVERFLOW_PANES=' "${HOME}/.config/multmux.conf"
-    [[ "${output}" == *"Added settings from the current defaults"* ]]
-    [[ "${output}" == *"INNER_CONF is missing"* ]]
-    [[ "${output}" == *"some-brand-new-real-option"* ]]
-    [ ! -e "${HOME}/.local/bin/defaults" ]
+    cmp "${MM_FAKE_REPO_DIR}/defaults/multmux.conf" "${HOME}/.config/multmux.conf"
+    cmp "${BATS_TEST_TMPDIR}/prior-drop-in" "${drop_in}"
 }
 
-@test "update: evaluates configuration before identifying missing settings" {
-    mm_install_default_config
-    sed -i.bak '/^OVERFLOW_PANES=/d' "${HOME}/.config/multmux.conf"
-    cat >>"${HOME}/.config/multmux.conf" <<'EOF'
-if false; then
-OVERFLOW_PANES=3
+@test "update: preserves both existing system config layers byte for byte" {
+    mm_write_system_conf multmux.conf 'OVERFLOW_PANES=1'
+    mm_write_system_conf multmux.conf.d/10-sys.conf 'MAIN_PANE_WIDTH=70'
+    cp -R "${MULTMUX_ETC_DIR}" "${BATS_TEST_TMPDIR}/prior-etc"
+
+    printf 'OVERFLOW_PANES=1\n' > "${HOME}/.config/multmux.conf"
+
+    run "${MM_INSTALLED}" update
+
+    [ "${status}" -eq 0 ]
+    cmp "${MM_FAKE_REPO_DIR}/defaults/multmux.conf" "${HOME}/.config/multmux.conf"
+    diff -r "${BATS_TEST_TMPDIR}/prior-etc" "${MULTMUX_ETC_DIR}"
+}
+
+@test "update: does not create a missing system config directory" {
+    printf 'OVERFLOW_PANES=1\n' > "${HOME}/.config/multmux.conf"
+
+    run "${MM_INSTALLED}" update
+
+    [ "${status}" -eq 0 ]
+    cmp "${MM_FAKE_REPO_DIR}/defaults/multmux.conf" "${HOME}/.config/multmux.conf"
+    [ ! -e "${MULTMUX_ETC_DIR}" ]
+}
+
+followed_update_row() {
+    local row="$1" conf target
+    conf="${HOME}/.config/multmux.conf"
+    target="${HOME}/${row}.conf"
+    rm "${conf}"
+    printf 'OVERFLOW_PANES=1\n' > "${target}"
+    case "${row}" in
+        absolute) ln -s "${target}" "${conf}" ;;
+        relative-chain)
+            ln -s ../relay "${conf}"
+            ln -s relative-chain.conf "${HOME}/relay"
+            ;;
+    esac
+
+    run "${MM_INSTALLED}" update
+
+    [ "${status}" -eq 0 ]
+    [ -L "${conf}" ]
+    if [[ "${row}" == relative-chain ]]; then [ -L "${HOME}/relay" ]; fi
+    cmp "${MM_FAKE_REPO_DIR}/defaults/multmux.conf" "${target}"
+}
+
+@test "update: follows external regular-file links: absolute" {
+    followed_update_row absolute
+}
+
+@test "update: follows external regular-file links: relative-chain" {
+    followed_update_row relative-chain
+}
+
+# Include names, kinds, link targets and regular file bytes without following links.
+update_tree_digest() (
+    set -o pipefail
+    find "$1" -print0 | LC_ALL=C sort -z | while IFS= read -r -d '' entry; do
+        printf '%s\0' "${entry}"
+        if [[ -L "${entry}" ]]; then
+            printf 'link\0'
+            readlink -n "${entry}" || return
+            printf '\0'
+        elif [[ -f "${entry}" ]]; then
+            printf 'file\0'
+            shasum -a 256 < "${entry}" || return
+        elif [[ -d "${entry}" ]]; then
+            printf 'dir\0'
+        elif [[ -p "${entry}" ]]; then
+            printf 'fifo\0'
+        fi
+    done | shasum -a 256
+)
+
+# The directory walk exits in subshells. Only an exit at depth zero ends the installer.
+assert_hard_link_trace() {
+    local trace="$1" target="$2" line command attempted='' quoted
+    quoted="'${target//\'/\'\\\'\'}'"
+    while IFS= read -r line; do
+        command="${line#"${line%%[!+]*}"}"
+        case "${command}" in
+            "1:check_install_destinations: find ${target} -prune -links +1 -print"|\
+            "1:check_install_destinations: find ${quoted} -prune -links +1 -print")
+                attempted="${line}"
+                ;;
+            0:*': exit'|0:*': exit '*)
+                if [[ -n "${attempted}" && "${command}" == *': exit 1' ]]; then
+                    printf '%s\n' "${attempted}" "${line}"
+                    return 0
+                fi
+                printf 'Installer exited before the expected hard-link refusal: %s\n' "${line}" >&2
+                return 1
+                ;;
+        esac
+    done < "${trace}"
+    printf 'Expected a hard-link lookup followed by an installer exit for %s\n' "${target}" >&2
+    return 1
+}
+
+refused_update_with_and_without_find() {
+    local conf="$1" bin="${BATS_TEST_TMPDIR}/without-find" name source_path resolved find_path
+    local -x MM_INSTALLER_TRACE="${BATS_TEST_TMPDIR}/installer.trace" MM_REAL_BASH
+    local -a tools=(awk bash chmod cp curl cut env grep head mkdir mktemp mv readlink rm seq sort tmux)
+    # The fallback downloader and zsh warning path are optional in install.sh.
+    for name in wget zsh; do
+        if type -P "${name}" > /dev/null; then tools+=("${name}"); fi
+    done
+    find_path="$(type -P find)"
+    MM_REAL_BASH="$(type -P bash)"
+    mkdir "${bin}"
+    cat > "${bin}/trace-env" <<'TRACE_ENV'
+PS4='+${BASH_SUBSHELL}:${FUNCNAME[0]:-main}: '
+TRACE_ENV
+    cat > "${bin}/bash" <<'WRAPPER'
+#!/bin/sh
+# The updater passes its script path. The installer is read from stdin.
+if [ "$#" -ne 0 ]; then
+    exec "${MM_REAL_BASH}" "$@"
 fi
-EOF
+exec 9>"${MM_INSTALLER_TRACE}" || exit 1
+BASH_ENV="${0%/*}/trace-env" BASH_XTRACEFD=9 exec "${MM_REAL_BASH}" -x "$@"
+WRAPPER
+    chmod +x "${bin}/bash"
+    for name in "${tools[@]}"; do
+        if [[ "${name}" != bash ]]; then
+            source_path="$(type -P "${name}")"
+            ln -s "${source_path}" "${bin}/${name}"
+        fi
+        resolved="$(PATH="${bin}" command -v "${name}")"
+        [ "${resolved}" = "${bin}/${name}" ]
+        [ -x "${resolved}" ]
+    done
+    [ -z "$(PATH="${bin}" command -v find || true)" ]
+
+    run_guarded_refusal "${conf}" "${bin}"
+    assert_hard_link_trace "${MM_INSTALLER_TRACE}" "${conf}"
+
+    ln -s "${find_path}" "${bin}/find"
+    resolved="$(PATH="${bin}" command -v find)"
+    [ "${resolved}" = "${bin}/find" ]
+    [ "$("${resolved}" "${conf}" -prune -links +1 -print)" = "${conf}" ]
+
+    run_guarded_refusal "${conf}" "${bin}"
+    assert_hard_link_trace "${MM_INSTALLER_TRACE}" "${conf}"
+}
+
+refused_update_row() {
+    local row="$1" root="${BATS_TEST_TMPDIR}/$1" etc conf executable before_executable
+    export HOME="${root}/home" MULTMUX_ETC_DIR="${root}/etc"
+    if [[ "${row}" == newline-etc ]]; then export MULTMUX_ETC_DIR="${MULTMUX_ETC_DIR}"$'\n'; fi
+    etc="${MULTMUX_ETC_DIR}"
+    conf="${HOME}/.config/multmux.conf"
+    executable="${HOME}/.local/bin/multmux"
+    mkdir -p "${HOME}/.config" "${HOME}/.local/bin" "${etc}/multmux.conf.d/sub"
+    cp "${MM_INSTALLED}" "${executable}"
+    printf 'OVERFLOW_PANES=1\n' > "${etc}/multmux.conf"
+    printf 'MAIN_PANE_WIDTH=70\n' > "${etc}/multmux.conf.d/10-sys.conf"
+    printf 'INNER_SESSIONS=2\n' > "${etc}/multmux.conf.d/sub/20-sys.conf"
+    printf 'OVERFLOW_PANES=2\n' > "${root}/own.conf"
+    cd "${root}"
+    case "${row}" in
+        system-file|newline-etc) ln -s "${etc}/multmux.conf" "${conf}" ;;
+        relative-system-link) ln -s ../../etc/multmux.conf "${conf}" ;;
+        system-drop-in) ln -s "${etc}/multmux.conf.d/10-sys.conf" "${conf}" ;;
+        system-subdir-file) ln -s "${etc}/multmux.conf.d/sub/20-sys.conf" "${conf}" ;;
+        link-then-parent)
+            ln -s "${etc}/multmux.conf.d/sub" "${root}/bridge"
+            ln -s "${root}/bridge/../10-sys.conf" "${conf}"
+            ;;
+        newline-link)
+            ln -s "${etc}/multmux.conf" "${root}/relay"$'\n'
+            ln -s "${root}/relay"$'\n' "${conf}"
+            ;;
+        system-hard-link|missing-find) ln "${etc}/multmux.conf" "${conf}" || skip "Hard links are unavailable in this fixture" ;;
+        subdir-hard-link) ln "${etc}/multmux.conf.d/sub/20-sys.conf" "${conf}" || skip "Hard links are unavailable in this fixture" ;;
+        user-hard-link) ln "${root}/own.conf" "${conf}" || skip "Hard links are unavailable in this fixture" ;;
+        symlink-to-dir) ln -s "${HOME}" "${conf}" ;;
+        directory) mkdir "${conf}" ;;
+        fifo) mkfifo "${conf}" ;;
+        dangling-link) ln -s missing.conf "${conf}" ;;
+        dangling-chain)
+            ln -s missing.conf "${root}/relay"
+            ln -s "${root}/relay" "${conf}"
+            ;;
+        loop) ln -s multmux.conf "${conf}" ;;
+        case-spelling)
+            [[ "${root}/ETC" -ef "${etc}" ]] || skip "The fixture filesystem is case-sensitive"
+            ln -s "${root}/ETC/multmux.conf" "${conf}"
+            ;;
+        config-directory|config-drop-ins|config-subdir)
+            rmdir "${HOME}/.config"
+            case "${row}" in
+                config-directory)
+                    rm "${etc}/multmux.conf"
+                    ln -s "${etc}" "${HOME}/.config"
+                    ;;
+                config-drop-ins) ln -s "${etc}/multmux.conf.d" "${HOME}/.config" ;;
+                config-subdir)
+                    ln -s "${root}/own.conf" "${etc}/multmux.conf.d/sub/multmux.conf"
+                    ln -s "${etc}/multmux.conf.d/sub" "${HOME}/.config"
+                    ;;
+            esac
+            ;;
+        drop-in-directory) ln -s "${etc}/multmux.conf.d" "${HOME}/.config/multmux.conf.d" ;;
+        completion-directory)
+            mkdir -p "${HOME}/.local/share/bash-completion"
+            ln -s "${etc}" "${HOME}/.local/share/bash-completion/completions"
+            ;;
+        linked-home|relative-home)
+            mv "${HOME}" "${root}/original-home"
+            ln -s "${etc}" "${HOME}"
+            if [[ "${row}" == relative-home ]]; then
+                mkdir -p "${root}/decoy/home"
+                export HOME=home CDPATH="${root}/decoy"
+            fi
+            ;;
+        missing-before-parent)
+            export HOME="${HOME}/missing/../../etc/newhome"
+            executable="${HOME}/.local/bin/multmux"
+            ;;
+        relative-etc)
+            export MULTMUX_ETC_DIR=etc
+            ln -s "${etc}/multmux.conf" "${conf}"
+            ;;
+        executable-directory)
+            rm "${executable}"
+            mkdir "${executable}"
+            ;;
+    esac
+    local before_etc before_root after_etc after_root destination="${conf}"
+    before_etc="$(update_tree_digest "${etc}")"
+    before_root="$(update_tree_digest "${root}")"
+    before_executable="${BATS_TEST_TMPDIR}/${row}.executable"
+    if [[ -f "${executable}" ]]; then cp "${executable}" "${before_executable}"; fi
+
+    case "${row}" in
+        config-directory|config-drop-ins|config-subdir|drop-in-directory)
+            destination="${HOME}/.config/multmux.conf.d"
+            ;;
+        completion-directory) destination="${HOME}/.local/share/bash-completion/completions" ;;
+        linked-home|relative-home) destination="${root}/home/.local/bin" ;;
+        missing-before-parent) destination="${HOME}/.local/bin" ;;
+        executable-directory) destination="${executable}" ;;
+    esac
+    if [[ "${row}" == missing-find ]]; then
+        [ "${conf}" -ef "${etc}/multmux.conf" ]
+        refused_update_with_and_without_find "${conf}"
+    else
+        run_guarded_refusal "${destination}"
+    fi
+
+    after_etc="$(update_tree_digest "${etc}")"
+    after_root="$(update_tree_digest "${root}")"
+    [ "${before_etc}" = "${after_etc}" ]
+    [ "${before_root}" = "${after_root}" ]
+    if [[ -f "${before_executable}" ]]; then
+        cmp "${before_executable}" "${executable}"
+    elif [[ "${row}" != executable-directory ]]; then
+        [ ! -e "${executable}" ]
+        [ ! -L "${executable}" ]
+    fi
+    if [[ "${row}" == fifo ]]; then [ -p "${conf}" ]; fi
+}
+
+@test "update: refuses unsafe destinations: system-file" {
+    refused_update_row system-file
+}
+
+@test "update: refuses unsafe destinations: relative-system-link" {
+    refused_update_row relative-system-link
+}
+
+@test "update: refuses unsafe destinations: system-drop-in" {
+    refused_update_row system-drop-in
+}
+
+@test "update: refuses unsafe destinations: system-subdir-file" {
+    refused_update_row system-subdir-file
+}
+
+@test "update: refuses unsafe destinations: link-then-parent" {
+    refused_update_row link-then-parent
+}
+
+@test "update: refuses unsafe destinations: newline-link" {
+    refused_update_row newline-link
+}
+
+@test "update: refuses unsafe destinations: system-hard-link" {
+    refused_update_row system-hard-link
+}
+
+@test "update: refuses unsafe destinations: subdir-hard-link" {
+    refused_update_row subdir-hard-link
+}
+
+@test "update: refuses unsafe destinations: user-hard-link" {
+    refused_update_row user-hard-link
+}
+
+@test "update: refuses unsafe destinations: symlink-to-dir" {
+    refused_update_row symlink-to-dir
+}
+
+@test "update: refuses unsafe destinations: directory" {
+    refused_update_row directory
+}
+
+@test "update: refuses unsafe destinations: fifo" {
+    refused_update_row fifo
+}
+
+@test "update: refuses unsafe destinations: dangling-link" {
+    refused_update_row dangling-link
+}
+
+@test "update: refuses unsafe destinations: dangling-chain" {
+    refused_update_row dangling-chain
+}
+
+@test "update: refuses unsafe destinations: loop" {
+    refused_update_row loop
+}
+
+@test "update: refuses unsafe destinations: case-spelling" {
+    refused_update_row case-spelling
+}
+
+@test "update: refuses unsafe destinations: config-directory" {
+    refused_update_row config-directory
+}
+
+@test "update: refuses unsafe destinations: config-drop-ins" {
+    refused_update_row config-drop-ins
+}
+
+@test "update: refuses unsafe destinations: config-subdir" {
+    refused_update_row config-subdir
+}
+
+@test "update: refuses unsafe destinations: drop-in-directory" {
+    refused_update_row drop-in-directory
+}
+
+@test "update: refuses unsafe destinations: completion-directory" {
+    refused_update_row completion-directory
+}
+
+@test "update: refuses unsafe destinations: linked-home" {
+    refused_update_row linked-home
+}
+
+@test "update: refuses unsafe destinations: missing-before-parent" {
+    refused_update_row missing-before-parent
+}
+
+@test "update: refuses unsafe destinations: relative-etc" {
+    refused_update_row relative-etc
+}
+
+@test "update: refuses unsafe destinations: executable-directory" {
+    refused_update_row executable-directory
+}
+
+@test "update: refuses unsafe destinations: newline-etc" {
+    refused_update_row newline-etc
+}
+
+@test "update: refuses unsafe destinations: missing-find" {
+    refused_update_row missing-find
+}
+
+@test "update: refuses unsafe destinations: relative-home" {
+    refused_update_row relative-home
+}
+
+allowed_update_row() {
+    local row="$1" root etc target completion conf before_etc
+    root="${BATS_TEST_TMPDIR}/${row}"
+    export HOME="${root}/home" MULTMUX_ETC_DIR="${root}/etc"
+    etc="${MULTMUX_ETC_DIR}"
+    conf="${HOME}/.config/multmux.conf"
+    completion="${HOME}/.local/share/bash-completion/completions/multmux"
+    mkdir -p "${HOME}/.config" "${etc}"
+    printf 'OVERFLOW_PANES=1\n' > "${etc}/multmux.conf"
+    cd "${root}"
+    target="${conf}"
+    case "${row}" in
+        newline-sibling)
+            mkdir "${etc}"$'\n'
+            target="${etc}"$'\n/multmux.conf'
+            ln -s "${target}" "${conf}"
+            ;;
+        completion-link)
+            mkdir -p "${completion%/*}"
+            ln -s "${etc}/multmux.conf" "${completion}"
+            ;;
+        relative-etc) export MULTMUX_ETC_DIR=etc ;;
+    esac
+    printf 'OVERFLOW_PANES=2\n' > "${target}"
+    before_etc="$(update_tree_digest "${etc}")"
 
     run "${MM_INSTALLED}" update
 
     [ "${status}" -eq 0 ]
-    [ "$(grep -c '^OVERFLOW_PANES=' "${HOME}/.config/multmux.conf")" -eq 2 ]
+    [ "$(update_tree_digest "${etc}")" = "${before_etc}" ]
+    cmp "${MM_FAKE_REPO_DIR}/defaults/multmux.conf" "${target}"
+    if [[ "${row}" == newline-sibling ]]; then [ -L "${conf}" ]; fi
+    if [[ "${row}" == completion-link ]]; then
+        [ ! -L "${completion}" ]
+        cmp "${MM_FAKE_REPO_DIR}/completions/multmux.bash" "${completion}"
+    fi
 }
 
-@test "update: end-to-end drift check reports nothing for a comment-only difference (regression)" {
-    mm_install_default_config
-    sed -i.bak 's/hook below/hook/' "${HOME}/.config/multmux.conf"
-    run "${MM_INSTALLED}" update
-    [ "${status}" -eq 0 ]
-    [[ "${output}" != *"is missing lines"* ]]
+@test "update: writes allowed destinations: newline-sibling" {
+    allowed_update_row newline-sibling
 }
 
+@test "update: writes allowed destinations: completion-link" {
+    allowed_update_row completion-link
+}
+
+@test "update: writes allowed destinations: relative-etc" {
+    allowed_update_row relative-etc
+}
 
 @test "update: installs bash completion into the standard bash-completion v2 path" {
     run "${MM_INSTALLED}" update

@@ -45,9 +45,10 @@ exercised:
   drop-in ordering, and exact transfer of settings and diagnostic output. They
   check that load failures identify the file, missing settings leave files
   unchanged, and the session name length limit is enforced.
-- **Config update:** fresh configuration creation, update-time migration of
-  missing required top-level settings, tmux directive drift reporting, and no
-  persistent downloaded defaults after installation.
+- **Config update:** Tests verify that updates overwrite the default file,
+  preserve user drop-ins and system configuration, and leave no downloaded
+  defaults behind. They also cover which linked destinations the installer
+  follows, replaces or refuses.
 - **Version/update fetching**: numeric (not lexicographic) version
   comparison, curl-then-wget fallback, both tools missing, empty/
   malformed/timed-out responses, and SIGPIPE-style failures never
@@ -72,7 +73,6 @@ exercised:
   `status-interval 1` actually being set (the fix for the status line
   lagging behind a rename).
 - **Self-update:** dry-run up-to-date, newer-version, and unreachable-server
-  reporting without installing. The integration tests cover executable updates,
-  custom config preservation, fresh config creation, required-setting migration,
-  tmux directive drift reporting, installer download cleanup, completion paths,
-  and shell-profile activation warnings.
+  reporting without installing. The integration tests verify executable updates
+  and check that a failed download leaves the executable and default configuration
+  unchanged. They also cover completion paths and shell-profile activation warnings.
