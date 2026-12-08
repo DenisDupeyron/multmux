@@ -41,12 +41,14 @@ exercised:
   symlinked and nonexistent directories, the lowest-available-suffix
   collision rule (including reusing a freed gap), and a session renaming
   itself to its own name never counting as a collision.
-- **Config loading:** missing configuration files, required variables rejected
-  without mutation, and the `SESSION_NAME_TOTAL_MAX >= COMPONENT_MAX + 2`
-  validation boundary.
-- **Config update:** fresh configuration creation, update-time migration of
-  missing required top-level settings, tmux directive drift reporting, and no
-  persistent downloaded defaults after installation.
+- **Config loading:** Tests cover discovery and precedence across the four layers,
+  drop-in ordering, and exact transfer of settings and diagnostic output. They
+  check that load failures identify the file, missing settings leave files
+  unchanged, and the session name length limit is enforced.
+- **Config update:** Tests verify that updates overwrite the default file,
+  preserve user drop-ins and system configuration, and leave no downloaded
+  defaults behind. They also cover which linked destinations the installer
+  follows, replaces or refuses.
 - **Version/update fetching**: numeric (not lexicographic) version
   comparison, curl-then-wget fallback, both tools missing, empty/
   malformed/timed-out responses, and SIGPIPE-style failures never
@@ -54,8 +56,9 @@ exercised:
 - **Lifecycle**: idempotent `start`, refusing to start from inside a
   nested tmux session, cleaning up orphaned inner sessions from a crashed
   previous run, the `stop` confirmation prompt (accepting/declining,
-  case-insensitively), `uninstall` removing every installed file while
-  preserving or deleting the configuration as requested, and every "not
+  case-insensitively), `uninstall` removing every installed file and
+  `~/.config/multmux.conf` while keeping `~/.config/multmux.conf.d/` and
+  `/etc`, and every "not
   running yet" guard on attach/detach/add/remove/rename/status/reset-layout.
 - **add/remove/rename**: collision-suffix assignment on `add`, removing
   down to (and safely replacing) the very last session (this caught a
@@ -71,7 +74,6 @@ exercised:
   `status-interval 1` actually being set (the fix for the status line
   lagging behind a rename).
 - **Self-update:** dry-run up-to-date, newer-version, and unreachable-server
-  reporting without installing. The integration tests cover executable updates,
-  custom config preservation, fresh config creation, required-setting migration,
-  tmux directive drift reporting, installer download cleanup, completion paths,
-  and shell-profile activation warnings.
+  reporting without installing. The integration tests verify executable updates
+  and check that a failed download leaves the executable and default configuration
+  unchanged. They also cover completion paths and shell-profile activation warnings.

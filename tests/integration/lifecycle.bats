@@ -3,6 +3,8 @@
 # fully isolated) tmux servers on throwaway sockets: start, stop, the
 # "already running" fast path, orphan cleanup, and the nested-tmux guard.
 
+BATS_TEST_TIMEOUT=30
+
 setup() {
     load '../helpers/common'
     mm_full_isolation_setup
@@ -193,7 +195,7 @@ teardown() {
     [[ "${output}" == *"Not attached"* ]]
 }
 
-@test "uninstall: declining confirmation preserves installed files" {
+stage_uninstall() {
     installed="$(mm_install_self)"
     mkdir -p "${HOME}/.cache/multmux" \
         "${HOME}/.local/share/bash-completion/completions" \
@@ -201,54 +203,209 @@ teardown() {
     touch "${HOME}/.cache/multmux/last_update_check" \
         "${HOME}/.local/share/bash-completion/completions/multmux" \
         "${HOME}/.local/share/zsh/site-functions/_multmux"
-
-    run bash -c "printf 'n\\n' | '${installed}' uninstall --config"
-
-    [ "${status}" -eq 0 ]
-    [[ "${output}" == *"Aborted"* ]]
-    [ -f "${installed}" ]
-    [ -f "${HOME}/.config/multmux.conf" ]
-    [ -f "${HOME}/.cache/multmux/last_update_check" ]
-    [ -f "${HOME}/.local/share/bash-completion/completions/multmux" ]
-    [ -f "${HOME}/.local/share/zsh/site-functions/_multmux" ]
-}
-
-@test "uninstall: confirmed removal preserves unrelated defaults and clears multmux files" {
-    installed="$(mm_install_self)"
-    mkdir -p "${HOME}/.local/bin/defaults" "${HOME}/.cache/multmux" \
-        "${HOME}/.local/share/bash-completion/completions" \
-        "${HOME}/.local/share/zsh/site-functions"
-    touch "${HOME}/.local/bin/defaults/unrelated.conf" \
-        "${HOME}/.cache/multmux/last_update_check" \
-        "${HOME}/.local/share/bash-completion/completions/multmux" \
+    uninstall_entries=("${installed}" "${HOME}/.cache/multmux"
+        "${HOME}/.local/share/bash-completion/completions/multmux"
         "${HOME}/.local/share/zsh/site-functions/_multmux"
+        "${HOME}/.config/multmux.conf")
+}
 
-    run bash -c "printf 'y\\n' | '${installed}' uninstall"
+uninstall_inventory() {
+    (
+        set -o pipefail
+        { find "$1" -print && find "$1" -type f -exec shasum {} +; } | LC_ALL=C sort
+    )
+}
+
+@test "uninstall: declining confirmation preserves installed files" {
+    stage_uninstall
+    before="$(uninstall_inventory "${HOME}")"
+
+    run "${installed}" uninstall <<< n
 
     [ "${status}" -eq 0 ]
-    [ -f "${HOME}/.config/multmux.conf" ]
-    [ ! -e "${installed}" ]
+    [ "$(uninstall_inventory "${HOME}")" = "${before}" ]
+}
+
+@test "uninstall: confirmed removal clears installed files and preserves other configuration" {
+    stage_uninstall
+    mkdir -p "${HOME}/.local/bin/defaults"
+    touch "${HOME}/.local/bin/defaults/unrelated.conf"
+    mm_write_user_conf multmux.conf.d/10-me.conf 'INNER_SESSIONS=2'
+    mm_write_system_conf multmux.conf 'OVERFLOW_PANES=3'
+    mm_write_system_conf multmux.conf.d/10-sys.conf 'MAIN_PANE_WIDTH=80'
+    kept=("${HOME}/.config/multmux.conf.d/10-me.conf"
+        "${MULTMUX_ETC_DIR}/multmux.conf" "${MULTMUX_ETC_DIR}/multmux.conf.d/10-sys.conf")
+    for file in "${kept[@]}"; do
+        cp "${file}" "${BATS_TEST_TMPDIR}/${file##*/}"
+    done
+
+    run "${installed}" uninstall <<< y
+
+    [ "${status}" -eq 0 ]
+    for entry in "${uninstall_entries[@]}"; do
+        [ ! -e "${entry}" ]
+        [ ! -L "${entry}" ]
+    done
     [ -f "${HOME}/.local/bin/defaults/unrelated.conf" ]
-    [ ! -e "${HOME}/.cache/multmux" ]
-    [ ! -e "${HOME}/.local/share/bash-completion/completions/multmux" ]
-    [ ! -e "${HOME}/.local/share/zsh/site-functions/_multmux" ]
-    [[ "${output}" == *"curl -fsSL https://raw.githubusercontent.com/DenisDupeyron/multmux/main/install.sh | bash"* ]]
+    for file in "${kept[@]}"; do
+        cmp "${file}" "${BATS_TEST_TMPDIR}/${file##*/}"
+    done
 }
 
-@test "uninstall: --config removes the user configuration" {
-    installed="$(mm_install_self)"
+@test "uninstall: removes a configuration symlink without changing its target" {
+    stage_uninstall
+    conf="${HOME}/.config/multmux.conf"
+    target="${HOME}/custom.conf"
+    mv "${conf}" "${target}"
+    cp "${target}" "${BATS_TEST_TMPDIR}/before.conf"
+    ln -s "${target}" "${conf}"
 
-    run bash -c "printf 'Y\\n' | '${installed}' uninstall --config"
+    run "${installed}" uninstall <<< y
 
     [ "${status}" -eq 0 ]
-    [ ! -e "${HOME}/.config/multmux.conf" ]
+    [ ! -L "${conf}" ]
+    [ ! -e "${conf}" ]
+    cmp "${target}" "${BATS_TEST_TMPDIR}/before.conf"
 }
 
-@test "uninstall: rejects unknown options" {
-    installed="$(mm_install_self)"
+assert_uninstall_refused() {
+    local scenario="$1" etc="${MULTMUX_ETC_DIR}"
+    local run_home="${HOME}" run_etc cdpath='' config_target='' before
+    stage_uninstall
+    if [[ "${scenario}" == newline-system ]]; then
+        etc+=$'\n'
+        export MULTMUX_ETC_DIR="${etc}"
+    fi
+    mm_write_system_conf multmux.conf 'OVERFLOW_PANES=2'
+    mm_write_system_conf multmux.conf.d/10-sys.conf 'INNER_SESSIONS=3'
+    mm_write_system_conf multmux.conf.d/multmux.conf 'INNER_SESSIONS=4'
+    mm_write_system_conf SubDir/multmux.conf 'MAIN_PANE_WIDTH=80'
 
-    run "${installed}" uninstall --bogus-flag
+    run_etc="${etc}"
+    case "${scenario}" in
+    config-root) config_target="${etc}" ;;
+    config-drop-in) config_target="${etc}/multmux.conf.d" ;;
+    config-subdir|newline-system|relative-system) config_target="${etc}/SubDir" ;;
+    case-spelling)
+        config_target="${etc}/subdir"
+        [[ "${config_target}" -ef "${etc}/SubDir" ]] || skip "case-sensitive file system"
+        ;;
+    dangling-config) config_target="${HOME}/missing" ;;
+    esac
+    if [[ -n "${config_target}" ]]; then
+        rm "${HOME}/.config/multmux.conf"
+        rmdir "${HOME}/.config"
+        ln -s "${config_target}" "${HOME}/.config"
+    fi
+    case "${scenario}" in
+    cache)
+        mv "${HOME}/.cache" "${etc}/SubDir/cache"
+        ln -s "${etc}/SubDir/cache" "${HOME}/.cache"
+        ;;
+    physical-parent|relative-home)
+        mv "${HOME}/.local" "${HOME}/.cache" "${HOME}/.config" "${etc}/"
+        installed="${etc}/.local/bin/multmux"
+        if [[ "${scenario}" == physical-parent ]]; then
+            ln -s "${etc}/multmux.conf.d" "${HOME}/home"
+            run_home="${HOME}/home/.."
+        else
+            ln -s "${etc}" "${HOME}/home"
+            mkdir -p "${HOME}/decoy/home"
+            run_home=home
+            cdpath="${HOME}/decoy"
+        fi
+        ;;
+    relative-system) run_etc=etc ;;
+    esac
+    before="$(uninstall_inventory "${MM_FAKE_HOME}")"
+
+    run bash -c 'cd -- "$1" && HOME="$2" MULTMUX_ETC_DIR="$3" CDPATH="$4" "$5" uninstall' \
+        _ "${MM_FAKE_HOME}" "${run_home}" "${run_etc}" "${cdpath}" "${installed}" <<< y
 
     [ "${status}" -ne 0 ]
-    [[ "${output}" == *"Unknown option"* ]]
+    [ "$(uninstall_inventory "${MM_FAKE_HOME}")" = "${before}" ]
+}
+
+@test "uninstall: refuses unsafe paths when .config links to the system root" {
+    assert_uninstall_refused config-root
+}
+
+@test "uninstall: refuses unsafe paths when .config links to system drop-ins" {
+    assert_uninstall_refused config-drop-in
+}
+
+@test "uninstall: refuses unsafe paths when .config links to a system subdirectory" {
+    assert_uninstall_refused config-subdir
+}
+
+@test "uninstall: refuses unsafe paths when .cache links into the system tree" {
+    assert_uninstall_refused cache
+}
+
+@test "uninstall: refuses unsafe paths when HOME uses a symlink followed by dot-dot" {
+    assert_uninstall_refused physical-parent
+}
+
+@test "uninstall: refuses unsafe paths when .config links into the system tree with different case" {
+    assert_uninstall_refused case-spelling
+}
+
+@test "uninstall: refuses unsafe paths when the system directory ends in a newline" {
+    assert_uninstall_refused newline-system
+}
+
+@test "uninstall: refuses unsafe paths when .config is a dangling symlink" {
+    assert_uninstall_refused dangling-config
+}
+
+@test "uninstall: refuses unsafe paths when the system directory override is relative" {
+    assert_uninstall_refused relative-system
+}
+
+@test "uninstall: refuses unsafe paths when relative HOME links into the system tree despite CDPATH" {
+    assert_uninstall_refused relative-home
+}
+
+@test "uninstall: accepts a configuration directory in the newline-suffixed system sibling" {
+    stage_uninstall
+    mm_write_system_conf multmux.conf 'OVERFLOW_PANES=2'
+    mm_write_system_conf multmux.conf.d/10-sys.conf 'INNER_SESSIONS=3'
+    sibling="${MULTMUX_ETC_DIR}"$'\n'
+    mv "${HOME}/.config" "${sibling}"
+    ln -s "${sibling}" "${HOME}/.config"
+    before="$(uninstall_inventory "${MULTMUX_ETC_DIR}")"
+
+    run "${installed}" uninstall <<< y
+
+    [ "${status}" -eq 0 ]
+    for entry in "${uninstall_entries[@]}"; do
+        [ ! -e "${entry}" ]
+    done
+    [ "$(uninstall_inventory "${MULTMUX_ETC_DIR}")" = "${before}" ]
+}
+
+@test "uninstall: removes a configuration hard link without changing the system file" {
+    stage_uninstall
+    conf="${HOME}/.config/multmux.conf"
+    mm_write_system_conf multmux.conf 'OVERFLOW_PANES=2'
+    target="${MULTMUX_ETC_DIR}/multmux.conf"
+    cp "${target}" "${BATS_TEST_TMPDIR}/before.conf"
+    rm "${conf}"
+    ln "${target}" "${conf}"
+
+    run "${installed}" uninstall <<< y
+
+    [ "${status}" -eq 0 ]
+    [ ! -e "${conf}" ]
+    cmp "${target}" "${BATS_TEST_TMPDIR}/before.conf"
+}
+
+@test "uninstall: rejects --config without removing anything" {
+    stage_uninstall
+    before="$(uninstall_inventory "${HOME}")"
+
+    run "${installed}" uninstall --config <<< y
+
+    [ "${status}" -ne 0 ]
+    [ "$(uninstall_inventory "${HOME}")" = "${before}" ]
 }

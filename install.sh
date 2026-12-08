@@ -18,14 +18,24 @@
 set -euo pipefail
 
 # multmux installer
+# Installs configuration only at ~/.config/multmux.conf and
+# ~/.config/multmux.conf.d/. It never writes to /etc.
 # Usage: curl -fsSL https://raw.githubusercontent.com/DenisDupeyron/multmux/main/install.sh | bash
 
 # Overridable for tests (see tests/), same pattern used by multmux itself.
 REPO_URL="${MULTMUX_REPO_URL:-https://raw.githubusercontent.com/DenisDupeyron/multmux/main}"
+case "${HOME}" in
+/*) ;;
+*) HOME="${PWD}/${HOME}" ;;
+esac
+ETC_DIR="${MULTMUX_ETC_DIR:-/etc}"
+case "${ETC_DIR}" in
+/*) ;;
+*) ETC_DIR="${PWD}/${ETC_DIR}" ;;
+esac
 INSTALL_DIR="${HOME}/.local/bin"
 CONF_DIR="${HOME}/.config"
 
-REQUIRED_CONFIG_VARS=(START_DIR MAIN_PANE_WIDTH OVERFLOW_PANES INNER_SESSIONS BASE_CONF OUTER_CONF INNER_CONF SESSION_NAME_COMPONENT_MAX SESSION_NAME_TOTAL_MAX)
 tmp_multmux=""
 tmp_defaults=""
 tmp_bash_completion=""
@@ -36,164 +46,81 @@ cleanup() {
 }
 trap cleanup EXIT
 
-parse_config_blocks() {
-    local content="$1"
-    CONFIG_BLOCK_NAMES=()
-    declare -gA CONFIG_BLOCK_TEXT=()
-    declare -gA CONFIG_BLOCK_END_LINE=()
-
-    local pending="" varname="" in_heredoc=false current="" line_no=0 line
-    while IFS= read -r line; do
-        line_no=$((line_no + 1))
-        if [[ "${in_heredoc}" == true ]]; then
-            current+="${line}"$'\n'
-            if [[ "${line}" == ")" ]]; then
-                CONFIG_BLOCK_TEXT["${varname}"]="${current}"
-                CONFIG_BLOCK_END_LINE["${varname}"]="${line_no}"
-                CONFIG_BLOCK_NAMES+=("${varname}")
-                in_heredoc=false
-                current=""
-            fi
-            continue
-        fi
-        if [[ "${line}" =~ ^([A-Za-z_][A-Za-z0-9_]*)= ]]; then
-            varname="${BASH_REMATCH[1]}"
-            current="${pending}${line}"$'\n'
-            pending=""
-            if [[ "${line}" == *"<<"*"'EOF'" ]]; then
-                in_heredoc=true
-            else
-                CONFIG_BLOCK_TEXT["${varname}"]="${current}"
-                CONFIG_BLOCK_END_LINE["${varname}"]="${line_no}"
-                CONFIG_BLOCK_NAMES+=("${varname}")
-                current=""
-            fi
-            continue
-        fi
-        pending+="${line}"$'\n'
-    done <<<"${content}"
-}
-
-reconcile_missing_vars() {
-    local -a missing=("$@")
-    ((${#missing[@]} > 0)) || return 1
-
-    local default_content
-    default_content="$(cat "${tmp_defaults}")"
-    parse_config_blocks "${default_content}"
-    local -a default_names=("${CONFIG_BLOCK_NAMES[@]}")
-    local -A default_text=()
-    local var
-    for var in "${default_names[@]}"; do
-        default_text["${var}"]="${CONFIG_BLOCK_TEXT[${var}]}"
+# Succeed when the nearest existing directory at or above $1 is ETC_DIR or
+# inside it. Walks up the physical tree comparing directory identity, so
+# case-insensitive spellings and odd bytes in names cannot hide ETC_DIR.
+# Returns 2 when that cannot be established, including a missing path that
+# contains "..", where mkdir -p could create directories outside the walk.
+in_etc_tree() {
+    local d="$1"
+    case "/${d}/" in
+    */../*) [[ -d "${d}" ]] || return 2 ;;
+    esac
+    while [[ ! -d "${d}" ]]; do
+        if [[ -L "${d}" ]]; then return 2; fi
+        case "${d}" in
+        */*) d="${d%/*}" && d="${d:-/}" ;;
+        *) d=. ;;
+        esac
     done
-    for var in "${missing[@]}"; do
-        [[ -n "${default_text[${var}]+x}" ]] || die "Bundled defaults are missing required variable: ${var}"
-    done
-
-    local user_content
-    user_content="$(cat "${CONF_DIR}/multmux.conf")"
-    parse_config_blocks "${user_content}"
-    local -A user_end_line=()
-    for var in "${CONFIG_BLOCK_NAMES[@]}"; do
-        user_end_line["${var}"]="${CONFIG_BLOCK_END_LINE[${var}]}"
-    done
-    local -A default_index=()
-    local i
-    for ((i = 0; i < ${#default_names[@]}; i++)); do
-        default_index["${default_names[i]}"]="${i}"
-    done
-    local -A insert_after=()
-    for var in "${missing[@]}"; do
-        local idx="${default_index[${var}]}" anchor_line=0
-        for ((i = idx - 1; i >= 0; i--)); do
-            local candidate="${default_names[i]}"
-            if [[ -n "${user_end_line[${candidate}]+x}" ]]; then
-                anchor_line="${user_end_line[${candidate}]}"
-                break
-            fi
-        done
-        insert_after["${anchor_line}"]+="${default_text[${var}]}"
-    done
-    local -a user_lines=()
-    mapfile -t user_lines < <(printf '%s' "${user_content}")
-    local new_content="" n
-    [[ -n "${insert_after[0]+x}" ]] && new_content+="${insert_after[0]}"
-    for ((n = 0; n < ${#user_lines[@]}; n++)); do
-        new_content+="${user_lines[n]}"$'\n'
-        local line_no=$((n + 1))
-        [[ -n "${insert_after[${line_no}]+x}" ]] && new_content+="${insert_after[${line_no}]}"
-    done
-    printf '%s' "${new_content}" >"${CONF_DIR}/multmux.conf"
-
-    info "Added settings from the current defaults to ${CONF_DIR}/multmux.conf:"
-    for var in "${missing[@]}"; do
-        printf '    + %s\n' "${var}"
-    done
-}
-
-migrate_config() {
-    local config_file="${CONF_DIR}/multmux.conf"
-    [[ -f "${config_file}" ]] || return 0
-
-    local evaluated_missing
-    evaluated_missing="$(
-        bash -c '
-            source "$1" >/dev/null || exit $?
-            shift
-            for var; do
-                declare -p "${var}" &>/dev/null || printf "%s\n" "${var}"
-            done
-        ' _ "${config_file}" "${REQUIRED_CONFIG_VARS[@]}"
-    )" || die "Could not load configuration: ${config_file}"
-
-    local -a missing=()
-    local var
-    while IFS= read -r var; do
-        [[ -n "${var}" ]] && missing+=("${var}")
-    done <<<"${evaluated_missing}"
-    reconcile_missing_vars "${missing[@]}" || true
-}
-
-config_var_value() {
-    local config_text="$1" var="$2"
+    [[ -d "${ETC_DIR}" ]] || return 1
     (
-        eval "${config_text}" &>/dev/null
-        printf '%s' "${!var}"
-    ) 2>/dev/null || true
-}
-report_block_drift() {
-    local default_config="$1" conf_file="$2" block="$3"
-    local default_value user_value
-    default_value="$(config_var_value "${default_config}" "${block}")"
-    user_value="$(config_var_value "$(cat "${conf_file}")" "${block}")"
-    local -a missing_lines=()
-    local line already user_line
-    while IFS= read -r line; do
-        [[ -n "${line}" ]] || continue
-        [[ "${line}" =~ ^[[:space:]]*# ]] && continue
-        already=false
-        while IFS= read -r user_line; do
-            [[ "${user_line}" == "${line}" ]] && { already=true; break; }
-        done <<<"${user_value}"
-        [[ "${already}" == false ]] && missing_lines+=("${line}")
-    done <<<"${default_value}"
-    if ((${#missing_lines[@]} > 0)); then
-        info "WARNING: ${conf_file}'s ${block} is missing lines present in the current defaults:"
-        for line in "${missing_lines[@]}"; do
-            printf '    %s\n' "${line}"
+        CDPATH='' cd -P -- "${d}" 2>/dev/null || exit 2
+        while :; do
+            if [[ . -ef "${ETC_DIR}" ]]; then exit 0; fi
+            if [[ . -ef / ]]; then exit 1; fi
+            CDPATH='' cd -P .. 2>/dev/null || exit 2
         done
-    fi
+    )
 }
 
-check_tmux_config_drift() {
-    [[ -f "${CONF_DIR}/multmux.conf" ]] || return 0
-    local default_config
-    default_config="$(cat "${tmp_defaults}")"
-    local block
-    for block in BASE_CONF OUTER_CONF INNER_CONF; do
-        report_block_drift "${default_config}" "${CONF_DIR}/multmux.conf" "${block}"
+# Die unless every destination install.sh manages (the executable, both
+# completions, the configuration) stays out of ETC_DIR. Runs before the
+# first write. Temporary downloads are not covered.
+check_install_destinations() {
+    local bash_dir="${HOME}/.local/share/bash-completion/completions"
+    local zsh_dir="${HOME}/.local/share/zsh/site-functions"
+    local conf="${CONF_DIR}/multmux.conf" target link hops=0 dir entry rc links
+    for dir in "${INSTALL_DIR}" "${bash_dir}" "${zsh_dir}" "${CONF_DIR}/multmux.conf.d"; do
+        rc=0
+        in_etc_tree "${dir}" || rc=$?
+        case "${rc}" in
+        0) die "${dir} leads into ${ETC_DIR}, which install.sh never changes. Fix it and run the install again." ;;
+        2) die "Cannot check where ${dir} leads. Fix it and run the install again." ;;
+        esac
     done
+    for entry in "${INSTALL_DIR}/multmux" "${bash_dir}/multmux" "${zsh_dir}/_multmux"; do
+        if [[ -d "${entry}" ]]; then
+            die "${entry} is a directory. Move it away and run the install again."
+        fi
+    done
+    target="${conf}"
+    while [[ -L "${target}" ]]; do
+        hops=$((hops + 1))
+        ((hops <= 40)) || die "${conf} is a chain of more than 40 symlinks, or a loop. Fix it and run the install again."
+        link="$(readlink -n -- "${target}" && printf x)"
+        link="${link%x}"
+        case "${link}" in
+        /*) target="${link}" ;;
+        *) target="${target%/*}/${link}" ;;
+        esac
+    done
+    if { [[ -e "${target}" ]] && [[ ! -f "${target}" ]]; } || { [[ -L "${conf}" ]] && [[ ! -e "${conf}" ]]; }; then
+        die "${conf} must be a regular file or a symlink to one. Move it away and run the install again."
+    fi
+    rc=0
+    in_etc_tree "${target%/*}" || rc=$?
+    case "${rc}" in
+    0) die "${conf} leads into ${ETC_DIR}, which install.sh never changes. Move it away and run the install again." ;;
+    2) die "Cannot check where ${conf} leads. Fix it and run the install again." ;;
+    esac
+    if [[ -f "${target}" ]]; then
+        links="$(find "${target}" -prune -links +1 -print)" ||
+            die "Cannot check the hard links of ${conf}. Fix it and run the install again."
+        if [[ -n "${links}" ]]; then
+            die "${conf} has another hard link, so writing it would change another file. Move it away and run the install again."
+        fi
+    fi
 }
 
 info() { echo "[multmux] $*"; }
@@ -207,9 +134,8 @@ die() {
 info "Checking dependencies..."
 
 # Bash version
-bash_major="${BASH_VERSINFO[0]}"
-if [[ "${bash_major}" -lt 4 ]]; then
-    die "bash >= 4 required (found ${BASH_VERSION})."
+if ((BASH_VERSINFO[0] < 4 || (BASH_VERSINFO[0] == 4 && BASH_VERSINFO[1] < 4))); then
+    die "bash >= 4.4 required (found ${BASH_VERSION})."
 fi
 
 # tmux
@@ -229,6 +155,8 @@ if ! command -v seq &>/dev/null; then
 fi
 
 info "Dependencies OK (bash ${BASH_VERSION}, tmux ${tmux_version})"
+
+check_install_destinations
 
 # --- Install ---
 
@@ -276,19 +204,9 @@ else
     die "Neither curl nor wget found."
 fi
 
-# --- User config ---
-#
-# Created from the temporary defaults on first install. Later installs merge
-# only required top-level settings and report missing tmux directives.
-
-mkdir -p "${CONF_DIR}"
-if [[ ! -f "${CONF_DIR}/multmux.conf" ]]; then
-    info "Installing default config to ${CONF_DIR}/multmux.conf..."
-    cp "${tmp_defaults}" "${CONF_DIR}/multmux.conf"
-else
-    migrate_config
-fi
-check_tmux_config_drift
+mkdir -p "${CONF_DIR}/multmux.conf.d"
+info "Overwriting ${CONF_DIR}/multmux.conf on every update. Put your changes in ~/.config/multmux.conf.d/."
+cp "${tmp_defaults}" "${CONF_DIR}/multmux.conf"
 
 info "Installing multmux..."
 mv "${tmp_multmux}" "${INSTALL_DIR}/multmux"

@@ -48,9 +48,11 @@ Or:
 wget -qO- https://raw.githubusercontent.com/DenisDupeyron/multmux/main/install.sh | bash
 ```
 
+The installer writes the default configuration to `~/.config/multmux.conf` and overwrites it on every update.
+
 ### Requirements
 
-- `bash` >= 4
+- `bash` >= 4.4
 - `tmux` >= 3.2
 - `curl` or `wget`
 
@@ -67,17 +69,36 @@ multmux rename <name>         # Rename the current inner session
 multmux status                # Show outer/inner running state and inner sessions
 multmux reset-layout          # Reset outer pane geometry to configured sizes
 multmux update [--dry-run]    # Update multmux to the latest version
-multmux uninstall [--config]  # Remove multmux files and optionally the configuration (asks for confirmation)
+multmux uninstall             # Remove multmux and ~/.config/multmux.conf (asks for confirmation)
 multmux help                  # Show help
 ```
 
+`multmux update` and `multmux uninstall` manage a one-line install.
+
 ## Configuration
 
-The configuration is at `~/.config/multmux.conf`. A [default version](defaults/multmux.conf) is copied there on first install.
+`multmux` reads configuration from four locations in this order, where later files override earlier ones per setting:
+1. `/etc/multmux.conf`
+2. `/etc/multmux.conf.d/*.conf`
+3. `~/.config/multmux.conf`
+4. `~/.config/multmux.conf.d/*.conf`
 
-It's a sourced bash file to avoid having to create a parser, which makes the code a lot simpler and more maintainable.
+Put your changes in `*.conf` drop-in files under `/etc/multmux.conf.d/` for system-wide settings or `~/.config/multmux.conf.d/` for per-user settings. Drop-ins in each directory are read in byte order of their names (`10-a.conf` runs before `9-a.conf`), so use zero-padded prefixes such as `10-` to control the order.
 
-All variables are explained in details in the file itself. 
+To change scalar settings in `~/.config/multmux.conf.d/10-layout.conf`:
+
+```bash
+MAIN_PANE_WIDTH="70%"
+INNER_SESSIONS=5
+```
+
+To append `tmux` commands to the shared configuration in `~/.config/multmux.conf.d/20-tmux.conf`:
+
+```bash
+BASE_CONF+=$'\nset -g history-limit 50000'
+```
+
+Configuration files are `bash` scripts that run once per load. They can read environment variables such as `$HOME` and must not wait for input.
 
 ## Session naming
 
@@ -94,42 +115,3 @@ You can rename a session manually with `multmux rename`, at which point the name
 Bash and zsh completion for `multmux`'s subcommands is installed automatically.
 
 When using Oh My Zsh, the `fpath` line the installer asks you to add must go **before** `source $ZSH/oh-my-zsh.sh`, since that's where Oh My Zsh calls `compinit` internally.
-
-## Architecture
-
-```
-Terminal
-└── tmux (socket: multmux-outer)
-    ├── Pane 0 (main, left 60%)
-    │   └── tmux attach (socket: multmux-inner)
-    │       ├── ~/ (named after its cwd, see Session naming)
-    │       ├── ~/-1
-    │       ├── ...
-    │       └── ~/-9
-    ├── Pane 1 (overflow)
-    ├── Pane 2 (overflow)
-    └── Pane 3 (overflow)
-```
-
-Two sockets ensure:
-1. No infinite nesting: outer and inner are completely isolated
-2. No conflict with the user's own `tmux` sessions (default socket untouched)
-3. Commands like `multmux stop` can safely kill one server without affecting the other or the user's sessions
-
-## Development
-
-The socket names (`multmux-outer`/`multmux-inner`) can be overridden with environment variables, useful for testing without touching a real, running multmux session:
-
-```bash
-MULTMUX_OUTER_SOCKET=multmux-outer-test MULTMUX_INNER_SOCKET=multmux-inner-test ./multmux
-```
-
-The test suite uses [bats-core](https://github.com/bats-core/bats-core):
-
-```bash
-bats tests/unit          # pure-logic tests, no tmux, fast
-bats tests/integration   # real tmux against throwaway sockets/config, slower
-bats tests/unit tests/integration   # everything
-```
-
-See `tests/README.md` for what each suite covers and the specific failure modes tested.

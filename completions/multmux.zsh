@@ -20,9 +20,6 @@ _multmux() {
     update)
         compadd -- --dry-run
         ;;
-    uninstall)
-        compadd -- --config
-        ;;
     add)
         _files -/
         ;;

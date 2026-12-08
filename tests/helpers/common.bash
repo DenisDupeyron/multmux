@@ -3,9 +3,9 @@
 #
 # Isolation strategy: every test gets its own throwaway $HOME (so
 # CONF_FILE=~/.config/multmux.conf and CACHE_DIR=~/.cache/multmux never
-# touch the real, live installation) and, for integration tests that need
-# real tmux, its own uniquely-named -L socket pair, so tests never collide
-# with each other or with a real running multmux.
+# touch the real installation). The fake $HOME also holds the fake /etc,
+# selected through MULTMUX_ETC_DIR. For integration tests that need real
+# tmux, each test gets its own socket pair to avoid collisions.
 
 MULTMUX_REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 MULTMUX_SCRIPT="${MULTMUX_REPO_ROOT}/multmux"
@@ -31,6 +31,7 @@ mm_set_fake_home() {
     # $HOME-derived path computed from the unresolved /var/... form.
     MM_FAKE_HOME="$(cd "${MM_FAKE_HOME}" && pwd -P)"
     export HOME="${MM_FAKE_HOME}"
+    export MULTMUX_ETC_DIR="${MM_FAKE_HOME}/etc"
     mkdir -p "${HOME}/.config" "${HOME}/.cache" "${HOME}/.local/bin"
 }
 
@@ -38,6 +39,18 @@ mm_set_fake_home() {
 # fixture to represent a prior installation.
 mm_install_default_config() {
     cp "${MULTMUX_REPO_ROOT}/defaults/multmux.conf" "${HOME}/.config/multmux.conf"
+}
+
+mm_write_system_conf() {
+    local path="${MULTMUX_ETC_DIR}/$1"
+    mkdir -p "${path%/*}"
+    printf '%s\n' "$2" > "${path}"
+}
+
+mm_write_user_conf() {
+    local path="${HOME}/.config/$1"
+    mkdir -p "${path%/*}"
+    printf '%s\n' "$2" > "${path}"
 }
 
 # Pick a unique, collision-free pair of tmux socket names for this test
@@ -153,7 +166,7 @@ mm_start() {
 
 # Start a local, throwaway HTTP file server exposing a scratch directory
 # that looks like a multmux checkout. The update tests use it to exercise the
-# installer, its temporary defaults download, and configuration migration
+# installer, its temporary defaults download, and configuration overwrite
 # without touching actual GitHub. Caller must eventually call
 # mm_stop_fake_repo_server. Sets MM_FAKE_REPO_DIR and MM_FAKE_REPO_PID.
 mm_start_fake_repo_server() {
@@ -190,18 +203,6 @@ mm_fake_repo_set_version() {
     local new_version="$1"
     sed -i.bak -E "s/^VERSION=\"[0-9]+\.[0-9]+\.[0-9]+\"/VERSION=\"${new_version}\"/" \
         "${MM_FAKE_REPO_DIR}/multmux"
-}
-
-# Append arbitrary extra tmux config text to the fake repo's INNER_CONF
-# block (used to simulate "the newer version adds a real config line",
-# for drift-check end-to-end tests). Must be called before the server is
-# read for that content (the file is served straight off disk, so this
-# just has to happen before the relevant HTTP request, not before the
-# server starts).
-mm_fake_repo_add_inner_conf_line() {
-    local extra_line="$1"
-    sed -i.bak "s/^set-window-option -g automatic-rename on\$/${extra_line}\nset-window-option -g automatic-rename on/" \
-        "${MM_FAKE_REPO_DIR}/multmux" "${MM_FAKE_REPO_DIR}/defaults/multmux.conf"
 }
 
 mm_stop_fake_repo_server() {
