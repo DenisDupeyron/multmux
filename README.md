@@ -48,6 +48,8 @@ Or:
 wget -qO- https://raw.githubusercontent.com/DenisDupeyron/multmux/main/install.sh | bash
 ```
 
+The installer writes the default configuration to `~/.config/multmux.conf` and overwrites it on every update.
+
 ### Requirements
 
 - `bash` >= 4.4
@@ -71,13 +73,32 @@ multmux uninstall             # Remove multmux and ~/.config/multmux.conf (asks 
 multmux help                  # Show help
 ```
 
+`multmux update` and `multmux uninstall` manage a one-line install.
+
 ## Configuration
 
-The configuration is at `~/.config/multmux.conf`. A [default version](defaults/multmux.conf) is copied there on first install.
+`multmux` reads configuration from four locations in this order, where later files override earlier ones per setting:
+1. `/etc/multmux.conf`
+2. `/etc/multmux.conf.d/*.conf`
+3. `~/.config/multmux.conf`
+4. `~/.config/multmux.conf.d/*.conf`
 
-It's a sourced bash file to avoid having to create a parser, which makes the code a lot simpler and more maintainable.
+Put your changes in `*.conf` drop-in files under `/etc/multmux.conf.d/` for system-wide settings or `~/.config/multmux.conf.d/` for per-user settings. Drop-ins in each directory are read in byte order of their names (`10-a.conf` runs before `9-a.conf`), so use zero-padded prefixes such as `10-` to control the order.
 
-All variables are explained in details in the file itself. 
+To change scalar settings in `~/.config/multmux.conf.d/10-layout.conf`:
+
+```bash
+MAIN_PANE_WIDTH="70%"
+INNER_SESSIONS=5
+```
+
+To append `tmux` commands to the shared configuration in `~/.config/multmux.conf.d/20-tmux.conf`:
+
+```bash
+BASE_CONF+=$'\nset -g history-limit 50000'
+```
+
+Configuration files are `bash` scripts that run once per load. They can read environment variables such as `$HOME` and must not wait for input.
 
 ## Session naming
 
