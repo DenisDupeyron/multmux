@@ -196,6 +196,10 @@ load_config() {
         die "INNER_SESSIONS must be an integer from 1 to 99."
     fi
 
+    if [[ ! "${OVERFLOW_PANES}" =~ ^[0-7]$ ]]; then
+        die "OVERFLOW_PANES must be an integer from 0 to 7."
+    fi
+
     # Worst case: one full-size component plus the leading "…/" marker.
     if ((SESSION_NAME_TOTAL_MAX < SESSION_NAME_COMPONENT_MAX + 2)); then
         die "SESSION_NAME_TOTAL_MAX (${SESSION_NAME_TOTAL_MAX}) must be at least SESSION_NAME_COMPONENT_MAX (${SESSION_NAME_COMPONENT_MAX}) + 2."
