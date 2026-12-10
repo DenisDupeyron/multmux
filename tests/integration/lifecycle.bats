@@ -75,6 +75,87 @@ teardown() {
     [ "${status}" -ne 0 ]
 }
 
+@test "start: rejects a non-integer OVERFLOW_PANES before creating servers" {
+    printf '\nOVERFLOW_PANES=abc\n' >>"${HOME}/.config/multmux.conf"
+
+    run "${MULTMUX_SCRIPT}" start --no-attach
+
+    [ "${status}" -ne 0 ]
+    [[ "${output}" == *"OVERFLOW_PANES"* ]]
+    run tmux -L "${MULTMUX_OUTER_SOCKET}" list-sessions
+    [ "${status}" -ne 0 ]
+    run tmux -L "${MULTMUX_INNER_SOCKET}" list-sessions
+    [ "${status}" -ne 0 ]
+}
+
+outer_pane_count() {
+    tmux -L "${MULTMUX_OUTER_SOCKET}" display -p '#{window_panes}'
+}
+
+@test "start: creates 5 overflow panes" {
+    printf '\nOVERFLOW_PANES=5\n' >>"${HOME}/.config/multmux.conf"
+
+    run "${MULTMUX_SCRIPT}" start --no-attach
+
+    [ "${status}" -eq 0 ]
+    [ "$(outer_pane_count)" -eq 6 ]
+}
+
+@test "start: creates the documented maximum of 7 overflow panes" {
+    printf '\nOVERFLOW_PANES=7\n' >>"${HOME}/.config/multmux.conf"
+
+    run "${MULTMUX_SCRIPT}" start --no-attach
+
+    [ "${status}" -eq 0 ]
+    [ "$(outer_pane_count)" -eq 8 ]
+}
+
+@test "start: creates no overflow pane when OVERFLOW_PANES is 0" {
+    printf '\nOVERFLOW_PANES=0\n' >>"${HOME}/.config/multmux.conf"
+
+    run "${MULTMUX_SCRIPT}" start --no-attach
+
+    [ "${status}" -eq 0 ]
+    [ "$(outer_pane_count)" -eq 1 ]
+}
+
+@test "start: keeps the default layout with 3 overflow panes" {
+    run "${MULTMUX_SCRIPT}" start --no-attach
+
+    [ "${status}" -eq 0 ]
+    [ "$(outer_pane_count)" -eq 4 ]
+    run tmux -L "${MULTMUX_OUTER_SOCKET}" show-hooks -g window-resized
+    [[ "${output}" == *"select-layout main-vertical"* ]]
+    run tmux -L "${MULTMUX_OUTER_SOCKET}" display -p '#{pane_index}'
+    [ "${output}" -eq 0 ]
+}
+
+@test "start: kills both servers when the overflow panes do not fit" {
+    mm_write_user_conf multmux.conf.d/90-small.conf $'OVERFLOW_PANES=7\nOUTER_CONF+=$\'\\nset -g default-size 80x12\''
+
+    run "${MULTMUX_SCRIPT}" start --no-attach
+
+    [ "${status}" -eq 1 ]
+    [[ "${output}" == *"OVERFLOW_PANES"* ]]
+    run tmux -L "${MULTMUX_OUTER_SOCKET}" list-sessions
+    [ "${status}" -ne 0 ]
+    run tmux -L "${MULTMUX_INNER_SOCKET}" list-sessions
+    [ "${status}" -ne 0 ]
+}
+
+@test "start: succeeds after a start whose overflow panes did not fit" {
+    mm_write_user_conf multmux.conf.d/90-small.conf $'OVERFLOW_PANES=7\nOUTER_CONF+=$\'\\nset -g default-size 80x12\''
+    run "${MULTMUX_SCRIPT}" start --no-attach
+    [ "${status}" -eq 1 ]
+
+    rm "${HOME}/.config/multmux.conf.d/90-small.conf"
+    run "${MULTMUX_SCRIPT}" start --no-attach
+
+    [ "${status}" -eq 0 ]
+    [[ "${output}" != *"Already running"* ]]
+    [ "$(outer_pane_count)" -eq 4 ]
+}
+
 @test "start: refuses to run from inside a tmux session (nested)" {
     export TMUX="fake:pretend-nested"
     run "${MULTMUX_SCRIPT}" start --no-attach

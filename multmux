@@ -196,6 +196,10 @@ load_config() {
         die "INNER_SESSIONS must be an integer from 1 to 99."
     fi
 
+    if [[ ! "${OVERFLOW_PANES}" =~ ^[0-7]$ ]]; then
+        die "OVERFLOW_PANES must be an integer from 0 to 7."
+    fi
+
     # Worst case: one full-size component plus the leading "…/" marker.
     if ((SESSION_NAME_TOTAL_MAX < SESSION_NAME_COMPONENT_MAX + 2)); then
         die "SESSION_NAME_TOTAL_MAX (${SESSION_NAME_TOTAL_MAX}) must be at least SESSION_NAME_COMPONENT_MAX (${SESSION_NAME_COMPONENT_MAX}) + 2."
@@ -510,8 +514,15 @@ cmd_start() {
     info "Attaching to inner ${batch_names[0]}..."
     ${TMO} send-keys "${TMI} attach -t '${attach_name}'" C-m
 
-    for _ in $(seq 1 "${OVERFLOW_PANES}"); do
-        ${TMO} split-window -c "${START_DIR}"
+    local made
+    for ((made = 0; made < OVERFLOW_PANES; made++)); do
+        if ${TMO} split-window -c "${START_DIR}"; then
+            ${TMO} select-layout main-vertical
+        else
+            ${TMO} kill-server 2>/dev/null || true
+            ${TMI} kill-server 2>/dev/null || true
+            die "Only ${made} of ${OVERFLOW_PANES} overflow panes fit in the new outer window. Lower OVERFLOW_PANES or check default-size in OUTER_CONF."
+        fi
     done
 
     ${TMO} set-window-option main-pane-width "${MAIN_PANE_WIDTH}"

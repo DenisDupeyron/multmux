@@ -149,11 +149,6 @@ if [[ "$(printf '%s\n' "${required_version}" "${tmux_version}" | sort -V | head 
     die "tmux >= ${required_version} required (found ${tmux_version})"
 fi
 
-# seq (should be available everywhere, but check)
-if ! command -v seq &>/dev/null; then
-    die "seq is not installed."
-fi
-
 info "Dependencies OK (bash ${BASH_VERSION}, tmux ${tmux_version})"
 
 check_install_destinations

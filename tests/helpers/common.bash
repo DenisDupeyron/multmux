@@ -78,6 +78,8 @@ mm_full_isolation_setup() {
     mm_set_fake_home
     mm_install_default_config
     mm_set_fake_sockets
+    # Pane shells must not read user/system rc files or write history into the fake HOME as it is deleted.
+    export SHELL=/bin/sh HISTFILE=/dev/null
     unset TMUX
 }
 

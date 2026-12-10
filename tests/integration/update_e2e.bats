@@ -55,6 +55,26 @@ teardown() {
     [[ "${output}" == *"9.9.9"* ]]
 }
 
+@test "update: installs when seq is not on PATH" {
+    local bin="${BATS_TEST_TMPDIR}/without-seq" name
+    local -a tools=(awk bash chmod cp curl cut env find grep head mkdir mktemp mv readlink rm sort tmux)
+    for name in wget zsh; do
+        if type -P "${name}" > /dev/null; then tools+=("${name}"); fi
+    done
+    mkdir "${bin}"
+    for name in "${tools[@]}"; do
+        ln -s "$(type -P "${name}")" "${bin}/${name}"
+    done
+    [ -z "$(PATH="${bin}" command -v seq || true)" ]
+    mm_fake_repo_set_version "9.9.9"
+
+    run env PATH="${bin}" "${MM_INSTALLED}" update
+
+    [ "${status}" -eq 0 ]
+    run "${MM_INSTALLED}" --version
+    [[ "${output}" == *"9.9.9"* ]]
+}
+
 @test "update: creates default configuration and an empty drop-in directory in an empty HOME" {
     mv "${MM_INSTALLED}" "${BATS_TEST_TMPDIR}/multmux"
     export HOME="${BATS_TEST_TMPDIR}/empty-home"

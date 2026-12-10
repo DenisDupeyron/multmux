@@ -28,6 +28,8 @@ drop_in() {
 }
 
 assert_failed_at() {
+    # Sourced multmux leaves nounset on; a failing assertion under BATS_TEST_TIMEOUT aborts bats before it reports not ok.
+    set +u
     [ "${status}" -eq 1 ]
     [[ "${output}" == *"$1"* ]]
 }
@@ -652,6 +654,69 @@ without_overflow() {
     load_config
 
     [ "${SESSION_NAME_TOTAL_MAX}" -eq 22 ]
+}
+
+@test "load_config: accepts OVERFLOW_PANES=0" {
+    system_defaults
+    drop_in 'OVERFLOW_PANES=0'
+
+    load_config
+
+    [ "${OVERFLOW_PANES}" = 0 ]
+}
+
+@test "load_config: accepts OVERFLOW_PANES=7" {
+    system_defaults
+    drop_in 'OVERFLOW_PANES=7'
+
+    load_config
+
+    [ "${OVERFLOW_PANES}" = 7 ]
+}
+
+@test "load_config: rejects OVERFLOW_PANES=8" {
+    system_defaults
+    drop_in 'OVERFLOW_PANES=8'
+
+    run load_config
+
+    assert_failed_at "OVERFLOW_PANES"
+}
+
+@test "load_config: rejects OVERFLOW_PANES=-1" {
+    system_defaults
+    drop_in 'OVERFLOW_PANES=-1'
+
+    run load_config
+
+    assert_failed_at "OVERFLOW_PANES"
+}
+
+@test "load_config: rejects OVERFLOW_PANES=abc" {
+    system_defaults
+    drop_in 'OVERFLOW_PANES=abc'
+
+    run load_config
+
+    assert_failed_at "OVERFLOW_PANES"
+}
+
+@test "load_config: rejects OVERFLOW_PANES=08" {
+    system_defaults
+    drop_in 'OVERFLOW_PANES=08'
+
+    run load_config
+
+    assert_failed_at "OVERFLOW_PANES"
+}
+
+@test "load_config: rejects an empty OVERFLOW_PANES" {
+    system_defaults
+    drop_in 'OVERFLOW_PANES='
+
+    run load_config
+
+    assert_failed_at "OVERFLOW_PANES"
 }
 
 @test "cmd_help: lists the four config locations in load order" {
