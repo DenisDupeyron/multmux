@@ -53,7 +53,7 @@ The installer writes the default configuration to `~/.config/multmux.conf` and o
 ### Requirements
 
 - `bash` >= 4.4
-- `tmux` >= 3.2
+- `tmux` >= 3.5
 - `curl` or `wget`
 
 ## Usage

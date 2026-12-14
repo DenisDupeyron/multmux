@@ -70,6 +70,20 @@ mm_kill_fake_sockets() {
     [[ -n "${MULTMUX_INNER_SOCKET:-}" ]] && "${MM_REAL_TMUX:-tmux}" -L "${MULTMUX_INNER_SOCKET}" kill-server &>/dev/null || true
 }
 
+# Put a fake tmux first on PATH that answers only `-V`, with "tmux <version>",
+# and fails every other call. The real tmux is saved in MM_REAL_TMUX (read by
+# mm_kill_fake_sockets) so teardown and assertions can still reach real servers.
+mm_fake_tmux_version() {
+    MM_REAL_TMUX="$(type -P tmux)"
+    export MM_REAL_TMUX
+    local dir="${BATS_TEST_TMPDIR}/fake-tmux"
+    mkdir -p "${dir}"
+    printf '#!/bin/sh\nif [ "$1" = "-V" ]; then echo "tmux %s"; exit 0; fi\nexit 1\n' "$1" > "${dir}/tmux"
+    chmod +x "${dir}/tmux"
+    export PATH="${dir}:${PATH}"
+    hash -r
+}
+
 # Full per-test setup for integration tests that actually run multmux as
 # a subprocess (not just sourcing its functions): fake $HOME + config +
 # fake sockets + guarantee we're not "inside tmux" ourselves (multmux

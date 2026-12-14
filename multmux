@@ -50,6 +50,7 @@ TMUX_BIN="${MULTMUX_TMUX_BIN:-$(type -P tmux || true)}"
 case "${TMUX_BIN}" in "" | /*) ;; *) TMUX_BIN="${PWD}/${TMUX_BIN}" ;; esac
 TMO=("${TMUX_BIN}" -L "${OUTER_SOCKET}")
 TMI=("${TMUX_BIN}" -L "${INNER_SOCKET}")
+TMUX_MIN_VERSION="3.5"
 # Overridable for tests (see tests/), same pattern as the socket vars above.
 REPO_URL="${MULTMUX_REPO_URL:-https://raw.githubusercontent.com/DenisDupeyron/multmux/main}"
 
@@ -832,6 +833,15 @@ version_gt() {
     [[ "$(printf '%s\n%s\n' "$1" "$2" | sort -V | tail -1)" == "$1" ]]
 }
 
+# Die unless the tmux multmux resolved is at least TMUX_MIN_VERSION.
+require_tmux_version() {
+    local found
+    found="$("${TMUX_BIN}" -V | grep -oE '[0-9]+\.[0-9]+' || true)"
+    if version_gt "${TMUX_MIN_VERSION}" "${found}"; then
+        die "tmux >= ${TMUX_MIN_VERSION} required (found ${found})."
+    fi
+}
+
 # Print the latest VERSION, or nothing on any failure. $1 is the
 # curl/wget timeout in seconds. Matches with bash regex, not grep/cut:
 # a downstream reader exiting early would SIGPIPE curl and, with
@@ -1074,7 +1084,10 @@ EOF
 # Guarded so tests can `source` this file without running the CLI below.
 # ${0} == ${BASH_SOURCE[0]} only when executed directly, not sourced.
 if [[ "${BASH_SOURCE[0]}" == "${0}" ]]; then
-    [[ "${1:-help}" == uninstall ]] || [[ -n "${TMUX_BIN}" ]] || die "tmux is not installed."
+    if [[ "${1:-help}" != uninstall ]]; then
+        [[ -n "${TMUX_BIN}" ]] || die "tmux is not installed."
+        require_tmux_version
+    fi
     case "${1:-help}" in
     start)
         shift

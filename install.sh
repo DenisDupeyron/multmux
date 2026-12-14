@@ -144,7 +144,7 @@ if ! command -v tmux &>/dev/null; then
 fi
 
 tmux_version=$(tmux -V | grep -oE '[0-9]+\.[0-9]+')
-required_version="3.2"
+required_version="3.5"
 if [[ "$(printf '%s\n' "${required_version}" "${tmux_version}" | sort -V | head -1)" != "${required_version}" ]]; then
     die "tmux >= ${required_version} required (found ${tmux_version})"
 fi

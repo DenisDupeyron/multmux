@@ -21,6 +21,93 @@ teardown() {
     [[ "${output}" == *"tmux is not installed"* ]]
 }
 
+# After a refused start, no tmux server may exist on either test socket.
+assert_no_servers() {
+    run "${MM_REAL_TMUX}" -L "${MULTMUX_OUTER_SOCKET}" list-sessions
+    [ "${status}" -ne 0 ]
+    run "${MM_REAL_TMUX}" -L "${MULTMUX_INNER_SOCKET}" list-sessions
+    [ "${status}" -ne 0 ]
+}
+
+@test "CLI: start refuses tmux 3.4 and starts no server" {
+    mm_fake_tmux_version 3.4
+    run "${MULTMUX_SCRIPT}" start --no-attach
+    [ "${status}" -eq 1 ]
+    [[ "${output}" == *"3.5"* ]]
+    [[ "${output}" == *"3.4"* ]]
+    assert_no_servers
+}
+
+@test "CLI: start refuses tmux 3.3a and names 3.3" {
+    mm_fake_tmux_version 3.3a
+    run "${MULTMUX_SCRIPT}" start --no-attach
+    [ "${status}" -eq 1 ]
+    [[ "${output}" == *"3.5"* ]]
+    [[ "${output}" == *"3.3"* ]]
+    assert_no_servers
+}
+
+@test "CLI: start refuses tmux 3.2a and names 3.2" {
+    mm_fake_tmux_version 3.2a
+    run "${MULTMUX_SCRIPT}" start --no-attach
+    [ "${status}" -eq 1 ]
+    [[ "${output}" == *"3.5"* ]]
+    [[ "${output}" == *"3.2"* ]]
+    assert_no_servers
+}
+
+@test "CLI: status refuses tmux 3.4" {
+    mm_fake_tmux_version 3.4
+    run "${MULTMUX_SCRIPT}" status
+    [ "${status}" -eq 1 ]
+    [[ "${output}" == *"3.5"* ]]
+    [[ "${output}" == *"3.4"* ]]
+}
+
+@test "CLI: help refuses tmux 3.4" {
+    mm_fake_tmux_version 3.4
+    run "${MULTMUX_SCRIPT}" help
+    [ "${status}" -eq 1 ]
+    [[ "${output}" == *"3.5"* ]]
+    [[ "${output}" == *"3.4"* ]]
+}
+
+@test "CLI: version refuses tmux 3.4" {
+    mm_fake_tmux_version 3.4
+    run "${MULTMUX_SCRIPT}" version
+    [ "${status}" -eq 1 ]
+    [[ "${output}" == *"3.5"* ]]
+    [[ "${output}" == *"3.4"* ]]
+}
+
+@test "CLI: version accepts tmux 3.5a" {
+    mm_fake_tmux_version 3.5a
+    run "${MULTMUX_SCRIPT}" version
+    [ "${status}" -eq 0 ]
+}
+
+@test "CLI: version accepts tmux 3.6a" {
+    mm_fake_tmux_version 3.6a
+    run "${MULTMUX_SCRIPT}" version
+    [ "${status}" -eq 0 ]
+}
+
+@test "CLI: version accepts tmux next-3.6" {
+    mm_fake_tmux_version next-3.6
+    run "${MULTMUX_SCRIPT}" version
+    [ "${status}" -eq 0 ]
+}
+
+@test "CLI: uninstall is not refused on tmux 3.4" {
+    local installed
+    installed="$(mm_install_self)"
+    mm_fake_tmux_version 3.4
+    run "${installed}" uninstall </dev/null
+    [ "${status}" -eq 0 ]
+    [ -e "${HOME}/.local/bin/multmux" ]
+    [ -e "${HOME}/.config/multmux.conf" ]
+}
+
 @test "start: creates the outer session and the configured number of inner sessions" {
     mm_start
     run tmux -L "${MULTMUX_OUTER_SOCKET}" list-sessions

@@ -12,8 +12,10 @@ Both commands act on what `install.sh` installs under the user's home directory,
 
 ## What to change
 
+The package must depend on tmux 3.5 or later, because `multmux` refuses older tmux on every command except `uninstall`.
+
 When building a package, adjust `multmux` and both completion scripts so users manage the installation through their package manager:
-- Replace the bodies of `cmd_update` and `cmd_uninstall` in `multmux` with a `die` call that tells the user to update or remove `multmux` with their package manager. Keep both dispatch cases in the main `case` block and keep the `uninstall` bypass on the `tmux` check, so `multmux update`, `multmux update --dry-run`, and `multmux uninstall` print that message instead of failing as unknown commands.
+- Replace the bodies of `cmd_update` and `cmd_uninstall` in `multmux` with a `die` call that tells the user to update or remove `multmux` with their package manager. Keep both dispatch cases in the main `case` block and keep the `uninstall` bypass on the `tmux` presence and version checks, so `multmux update`, `multmux update --dry-run`, and `multmux uninstall` print that message instead of failing as unknown commands.
 - Delete the `update` and `uninstall` lines from the help text in `cmd_help`.
 - Rewrite the `printf` line in `cmd_commands` without `update` and `uninstall`. Both completion scripts read command names from `multmux _commands`, so removing them here drops both commands from first-word tab completion.
 - Delete the `update)` case from `completions/multmux.bash` and `completions/multmux.zsh` so tab completion no longer offers `--dry-run` after `multmux update`. Neither completion file has an `uninstall)` case.

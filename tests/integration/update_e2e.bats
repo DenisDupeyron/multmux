@@ -55,6 +55,38 @@ teardown() {
     [[ "${output}" == *"9.9.9"* ]]
 }
 
+# Every path under HOME with the checksum of every file, to prove a refused install changed nothing.
+home_manifest() {
+    (cd "${HOME}" && find . | LC_ALL=C sort && find . -type f -exec shasum {} + | LC_ALL=C sort)
+}
+
+@test "install.sh: refuses tmux 3.4 and changes nothing under HOME" {
+    printf '#!/bin/sh\n# sentinel multmux\n' > "${HOME}/.local/bin/multmux"
+    chmod +x "${HOME}/.local/bin/multmux"
+    printf '# sentinel conf\n' > "${HOME}/.config/multmux.conf"
+    mkdir -p "${HOME}/.local/share/bash-completion/completions" "${HOME}/.local/share/zsh/site-functions"
+    printf '# sentinel bash\n' > "${HOME}/.local/share/bash-completion/completions/multmux"
+    printf '# sentinel zsh\n' > "${HOME}/.local/share/zsh/site-functions/_multmux"
+    local before after
+    before="$(home_manifest)"
+    mm_fake_tmux_version 3.4
+
+    run bash "${MULTMUX_REPO_ROOT}/install.sh"
+
+    [ "${status}" -ne 0 ]
+    [[ "${output}" == *"3.5"* ]]
+    [[ "${output}" == *"3.4"* ]]
+    after="$(home_manifest)"
+    [ "${before}" = "${after}" ]
+}
+
+@test "install.sh: installs on tmux 3.5a" {
+    mm_fake_tmux_version 3.5a
+    run bash "${MULTMUX_REPO_ROOT}/install.sh"
+    [ "${status}" -eq 0 ]
+    cmp "${HOME}/.local/bin/multmux" "${MM_FAKE_REPO_DIR}/multmux"
+}
+
 @test "update: installs when seq is not on PATH" {
     local bin="${BATS_TEST_TMPDIR}/without-seq" name
     local -a tools=(awk bash chmod cp curl cut env find grep head mkdir mktemp mv readlink rm sort tmux)
