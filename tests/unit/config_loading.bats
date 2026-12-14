@@ -9,6 +9,8 @@ setup() {
 }
 
 teardown() {
+    # Sourced multmux leaves nounset on, and after a failed test bats expands its unset BATS_killer_pid after this runs.
+    set +u
     local pid
     if [[ -s "${BATS_TEST_TMPDIR}/job.pid" ]]; then
         read -r pid < "${BATS_TEST_TMPDIR}/job.pid"
@@ -28,8 +30,6 @@ drop_in() {
 }
 
 assert_failed_at() {
-    # Sourced multmux leaves nounset on; a failing assertion under BATS_TEST_TIMEOUT aborts bats before it reports not ok.
-    set +u
     [ "${status}" -eq 1 ]
     [[ "${output}" == *"$1"* ]]
 }
@@ -376,7 +376,8 @@ without_overflow() {
     drop_in '(read -r _ <"${fifo}") &
     printf "%s\n" "$!" > "${pid_file}"'
 
-    load_config > "${HOME}/stdout" 2> "${HOME}/stderr" 3>&-
+    # Close fd 3 only in the subshell so Bats can still report failures.
+    (load_config > "${HOME}/stdout" 2> "${HOME}/stderr" 3>&-)
 
     kill -0 "$(< "${pid_file}")"
     printf 'done\n' > "${fifo}"
