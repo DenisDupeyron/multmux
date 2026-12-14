@@ -81,6 +81,7 @@ teardown() {
 
     mm_skip_update_check
     "${installed}" start --no-attach
+    mm_wait_for_inner_client
     d="$(mm_make_dir "${HOME}/space-path")"
     sid="$(tmux -L "${MULTMUX_INNER_SOCKET}" list-clients -F '#{session_id}')"
     tmux -L "${MULTMUX_INNER_SOCKET}" send-keys -t "${sid}" "cd ${d}" Enter

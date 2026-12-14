@@ -156,14 +156,18 @@ mm_wait_for() {
     return 0
 }
 
+mm_wait_for_inner_client() {
+    # The attach is typed into the outer pane and lands asynchronously.
+    mm_wait_for "[[ -n \"\$(tmux -L '${MULTMUX_INNER_SOCKET}' list-clients -F '#{client_name}' 2>/dev/null)\" ]]" 10
+}
+
 # Full 'multmux start --no-attach' against fake sockets/home, then wait
-# until all inner sessions actually exist before returning (new-session
-# calls inside cmd_start are synchronous, but this still gives a little
-# slack for the nested nested-attach send-keys to land).
+# until all inner sessions exist and the attach has landed before returning.
 mm_start() {
     mm_skip_update_check
     "${MULTMUX_SCRIPT}" start --no-attach
     mm_wait_for "tmux -L '${MULTMUX_INNER_SOCKET}' list-sessions &>/dev/null" 10
+    mm_wait_for_inner_client
 }
 
 # Start a local, throwaway HTTP file server exposing a scratch directory
