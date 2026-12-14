@@ -295,8 +295,8 @@ setup() {
 # --- create_unique_session ---
 
 @test "create_unique_session: retries once instead of aborting when the first new-session attempt loses a race" {
-    # Stub $TMI (normally "tmux -L socket") so the first invocation
-    # (the initial 'new-session' attempt) fails, simulating a concurrent
+    # Stub the TMI array (normally tmux with its socket arguments) so
+    # the first invocation (the initial 'new-session' attempt) fails, simulating a concurrent
     # multmux invocation having just claimed the name, and the second
     # (the retry) succeeds.
     local calls="${BATS_TEST_TMPDIR}/calls"
@@ -310,7 +310,7 @@ echo "\${n}" >"${calls}"
 exit 0
 STUB
     chmod +x "${stub}"
-    TMI="${stub}"
+    TMI=("${stub}")
     inner_session_list() { :; }
     run create_unique_session "abc" "/tmp"
     [ "${status}" -eq 0 ]
@@ -323,7 +323,7 @@ STUB
     local stub="${BATS_TEST_TMPDIR}/fake_tmi_always_fails"
     printf '#!/usr/bin/env bash\nexit 1\n' >"${stub}"
     chmod +x "${stub}"
-    TMI="${stub}"
+    TMI=("${stub}")
     inner_session_list() { :; }
     run create_unique_session "abc" "/tmp"
     [ "${status}" -ne 0 ]
