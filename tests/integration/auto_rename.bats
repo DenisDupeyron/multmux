@@ -72,6 +72,28 @@ teardown() {
     mm_wait_for "tmux -L '${MULTMUX_INNER_SOCKET}' display-message -p -t '${sid}' '#{session_name}' | grep -qx '~/realcd'" 10
 }
 
+@test "end-to-end: the hook uses the started tmux when PATH holds only a relative tmux directory" {
+    local real d sid
+    real="$(type -P tmux)"
+    export MM_REAL_TMUX="${real}"
+    cd "${BATS_TEST_TMPDIR}"
+    mkdir -p relbin panebin
+    ln -s "${real}" relbin/tmux
+    ln -s "${real}" panebin/tmux
+    # Keep the pane attach independent of the PATH inherited by the hook.
+    mm_write_user_conf multmux.conf.d/90-pane-path.conf \
+        "OUTER_CONF+=\$'\\nset -g default-command \"env PATH=${BATS_TEST_TMPDIR}/panebin:/usr/bin:/bin /bin/sh\"'"
+    mm_hermetic_path_without tmux
+    export PATH="relbin:${PATH}"
+
+    mm_start
+    d="$(mm_make_dir "${HOME}/relcd")"
+    sid="$("${real}" -L "${MULTMUX_INNER_SOCKET}" list-clients -F '#{session_id}')"
+    "${real}" -L "${MULTMUX_INNER_SOCKET}" send-keys -t "${sid}" "cd ${d}" Enter
+
+    mm_wait_for "'${real}' -L '${MULTMUX_INNER_SOCKET}' display-message -p -t '${sid}' '#{session_name}' | grep -qx '~/relcd'" 10
+}
+
 @test "end-to-end: the auto-rename hook runs from an executable path containing spaces" {
     local install_dir="${BATS_TEST_TMPDIR}/multmux install"
     local installed="${install_dir}/multmux"

@@ -66,8 +66,8 @@ mm_set_fake_sockets() {
 # Kill any tmux servers left on this test's sockets. Safe to call even if
 # nothing is running. Call from teardown for every integration test.
 mm_kill_fake_sockets() {
-    [[ -n "${MULTMUX_OUTER_SOCKET:-}" ]] && tmux -L "${MULTMUX_OUTER_SOCKET}" kill-server &>/dev/null || true
-    [[ -n "${MULTMUX_INNER_SOCKET:-}" ]] && tmux -L "${MULTMUX_INNER_SOCKET}" kill-server &>/dev/null || true
+    [[ -n "${MULTMUX_OUTER_SOCKET:-}" ]] && "${MM_REAL_TMUX:-tmux}" -L "${MULTMUX_OUTER_SOCKET}" kill-server &>/dev/null || true
+    [[ -n "${MULTMUX_INNER_SOCKET:-}" ]] && "${MM_REAL_TMUX:-tmux}" -L "${MULTMUX_INNER_SOCKET}" kill-server &>/dev/null || true
 }
 
 # Full per-test setup for integration tests that actually run multmux as

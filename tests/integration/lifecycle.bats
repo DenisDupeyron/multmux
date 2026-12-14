@@ -44,6 +44,28 @@ teardown() {
     [[ "${output}" == *"1"* ]]
 }
 
+@test "start: attaches when the pane shell has no tmux on PATH" {
+    mm_write_user_conf multmux.conf.d/90-no-tmux-path.conf $'OUTER_CONF+=$\'\\nset -g default-command "env PATH=/nonexistent /bin/sh"\''
+
+    mm_start
+
+    mm_wait_for "tmux -L '${MULTMUX_INNER_SOCKET}' list-clients -F '#{session_name}' | grep -qx '~/'" 10
+}
+
+@test "start: works when the tmux path contains a space" {
+    local bin="${BATS_TEST_TMPDIR}/tmux bin"
+    mkdir -p "${bin}"
+    ln -s "$(type -P tmux)" "${bin}/tmux"
+    export PATH="${bin}:${PATH}"
+
+    mm_start
+
+    mm_wait_for "tmux -L '${MULTMUX_INNER_SOCKET}' list-clients -F '#{session_name}' | grep -qx '~/'" 10
+    run "${MULTMUX_SCRIPT}" status
+    [[ "${output}" == *"${MULTMUX_OUTER_SOCKET}"* ]]
+    [[ "${output}" == *"${MULTMUX_INNER_SOCKET}"* ]]
+}
+
 @test "start: numbers collide-by-default inner sessions -1 through -9" {
     mm_start
     for n in 1 2 3 4 5 6 7 8 9; do
