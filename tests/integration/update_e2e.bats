@@ -771,3 +771,64 @@ allowed_update_row() {
     [ "${status}" -eq 0 ]
     [[ "${output}" != *"zsh"* ]]
 }
+
+# --- start-triggered background check ---
+# mm_full_isolation_setup pre-seeds last_update_check so bare starts never
+# reach the network; these tests clear it so the check fires against the
+# fake repo server.
+
+@test "start: reports a newer version on the next start without installing when AUTO_UPDATE=false" {
+    mm_fake_repo_set_version "9.9.9"
+    mm_write_user_conf multmux.conf.d/10-report-only.conf 'AUTO_UPDATE=false'
+    rm -f "${HOME}/.cache/multmux/last_update_check"
+
+    run "${MULTMUX_SCRIPT}" start --no-attach
+    [ "${status}" -eq 0 ]
+
+    # The background check caches the version it found; the report-only
+    # path never installs, so the installed script is untouched.
+    mm_wait_for "[ -s '${HOME}/.cache/multmux/latest_version' ]" 10
+    [[ "$(cat "${HOME}/.cache/multmux/latest_version")" == "9.9.9" ]]
+    cmp "${MULTMUX_REPO_ROOT}/multmux" "${MM_INSTALLED}"
+    [ ! -f "${HOME}/.cache/multmux/just_auto_updated" ]
+
+    run "${MULTMUX_SCRIPT}" start --no-attach
+    [[ "${output}" == *"A newer multmux is available: v9.9.9"* ]]
+}
+
+@test "start: auto-updates in the background when AUTO_UPDATE=true" {
+    mm_fake_repo_set_version "9.9.9"
+    rm -f "${HOME}/.cache/multmux/last_update_check"
+
+    run "${MULTMUX_SCRIPT}" start --no-attach
+    [ "${status}" -eq 0 ]
+
+    # install.sh mv's the new script into place (atomic rename, so the
+    # still-running first start is unaffected); the marker is the last
+    # write of the background success path, so waiting for it proves the
+    # whole install finished.
+    mm_wait_for "[ -f '${HOME}/.cache/multmux/just_auto_updated' ]" 15
+    run "${MM_INSTALLED}" --version
+    [[ "${output}" == *"9.9.9"* ]]
+
+    # The freshly installed script consumes the marker on its next run.
+    run "${MM_INSTALLED}" start --no-attach
+    [[ "${output}" == *"multmux was automatically updated to v9.9.9."* ]]
+    [ ! -f "${HOME}/.cache/multmux/just_auto_updated" ]
+}
+
+@test "start: does not fetch again inside the check interval" {
+    mm_fake_repo_set_version "9.9.9"
+    # last_update_check is pre-seeded to "now" by mm_full_isolation_setup.
+    local request_offset
+    request_offset="$(wc -l < "${MM_FAKE_REPO_DIR}/server.log")"
+
+    run "${MULTMUX_SCRIPT}" start --no-attach
+    [ "${status}" -eq 0 ]
+
+    # Settle time so a wrongly spawned fetch could reach the server before
+    # the log is read; the interval short-circuit itself is synchronous.
+    sleep 1
+    # No expected patterns: zero new request lines.
+    assert_update_requests "${request_offset}"
+}

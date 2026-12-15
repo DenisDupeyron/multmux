@@ -284,7 +284,6 @@ outer_pane_count() {
     # Simulate a crash: inner sessions exist but the outer one never
     # started (or already died), which a real crash between the two
     # 'new-session' calls in cmd_start could leave behind.
-    mm_skip_update_check
     tmux -L "${MULTMUX_INNER_SOCKET}" new-session -d -s orphan-leftover
     run tmux -L "${MULTMUX_OUTER_SOCKET}" list-sessions
     [ "${status}" -ne 0 ] # outer genuinely not running yet

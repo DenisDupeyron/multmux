@@ -452,6 +452,8 @@ cmd_start() {
         esac
     done
 
+    check_for_update
+
     if outer_running && inner_running; then
         info "Already running."
         if [[ "${no_attach}" == false ]]; then

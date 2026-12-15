@@ -101,7 +101,6 @@ teardown() {
     cp "${MULTMUX_SCRIPT}" "${installed}"
     chmod +x "${installed}"
 
-    mm_skip_update_check
     "${installed}" start --no-attach
     mm_wait_for_inner_client
     d="$(mm_make_dir "${HOME}/space-path")"

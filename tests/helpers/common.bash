@@ -87,7 +87,10 @@ mm_fake_tmux_version() {
 # Full per-test setup for integration tests that actually run multmux as
 # a subprocess (not just sourcing its functions): fake $HOME + config +
 # fake sockets + guarantee we're not "inside tmux" ourselves (multmux
-# refuses to start from inside a tmux session), all in one call.
+# refuses to start from inside a tmux session), all in one call. Also
+# pre-seeds the background update check's `last_update_check` marker (see
+# `mm_skip_update_check`) so a bare `start` never reaches the network;
+# tests that exercise the check remove that file first.
 mm_full_isolation_setup() {
     mm_set_fake_home
     mm_install_default_config
@@ -95,6 +98,7 @@ mm_full_isolation_setup() {
     # Pane shells must not read user/system rc files or write history into the fake HOME as it is deleted.
     export SHELL=/bin/sh HISTFILE=/dev/null
     unset TMUX
+    mm_skip_update_check
 }
 
 # Run multmux as a real subprocess (not sourced), inheriting whatever
@@ -178,7 +182,6 @@ mm_wait_for_inner_client() {
 # Full 'multmux start --no-attach' against fake sockets/home, then wait
 # until all inner sessions exist and the attach has landed before returning.
 mm_start() {
-    mm_skip_update_check
     "${MULTMUX_SCRIPT}" start --no-attach
     mm_wait_for "tmux -L '${MULTMUX_INNER_SOCKET}' list-sessions &>/dev/null" 10
     mm_wait_for_inner_client
